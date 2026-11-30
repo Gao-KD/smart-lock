@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" font-family="WenQuanYi Zen Hei, sans-serif">
+<defs><marker id="aok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker><marker id="ainf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d48a00"/></marker><marker id="adnp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#999"/></marker><marker id="anew" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker></defs><rect width="1400" height="900" fill="#fff"/>
+<text x="30" y="42" font-size="26" font-weight="bold">出货板还原框图（照片推断，连线待万用表确认）</text>
+<rect x="30" y="64" width="26" height="18" rx="4" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/><text x="64" y="79" font-size="14">照片上读到</text><rect x="220" y="64" width="26" height="18" rx="4" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/><text x="254" y="79" font-size="14">推断，需确认</text><rect x="410" y="64" width="26" height="18" rx="4" fill="#fdecec" stroke="#d33" stroke-width="2" stroke-dasharray="6 4"/><text x="444" y="79" font-size="14">看不清</text><rect x="600" y="64" width="26" height="18" rx="4" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/><text x="634" y="79" font-size="14">空位</text>
+<rect x="30" y="130" width="170" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="115.0" y="155.0" text-anchor="middle" font-size="17" font-weight="bold">J4 电源</text>
+<text x="115.0" y="177.0" text-anchor="middle" font-size="14" font-weight="normal">电池，2P</text>
+<rect x="30" y="230" width="170" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="115.0" y="255.0" text-anchor="middle" font-size="17" font-weight="bold">J3 USB 5V</text>
+<text x="115.0" y="277.0" text-anchor="middle" font-size="14" font-weight="normal">外部 USB 线，2P</text>
+<rect x="260" y="130" width="150" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="335.0" y="155.0" text-anchor="middle" font-size="17" font-weight="bold">D3 二极管</text>
+<text x="335.0" y="177.0" text-anchor="middle" font-size="14" font-weight="normal">SMA，防反接?</text>
+<rect x="260" y="230" width="150" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="335.0" y="255.0" text-anchor="middle" font-size="17" font-weight="bold">D2 二极管</text>
+<text x="335.0" y="277.0" text-anchor="middle" font-size="14" font-weight="normal">SOD-123</text>
+<rect x="470" y="170" width="170" height="80" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="555.0" y="194.0" text-anchor="middle" font-size="17" font-weight="bold">VBAT</text>
+<text x="555.0" y="216.0" text-anchor="middle" font-size="14" font-weight="normal">47µF/25V 电解</text>
+<text x="555.0" y="238.0" text-anchor="middle" font-size="14" font-weight="normal">TP: VBAT</text>
+<rect x="700" y="120" width="190" height="70" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="795.0" y="150.0" text-anchor="middle" font-size="17" font-weight="bold">U12/U1 稳压</text>
+<text x="795.0" y="172.0" text-anchor="middle" font-size="14" font-weight="normal">→ 3V3（TP: 3V3）</text>
+<rect x="950" y="120" width="190" height="70" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="1045.0" y="150.0" text-anchor="middle" font-size="17" font-weight="bold">Q1 开关?</text>
+<text x="1045.0" y="172.0" text-anchor="middle" font-size="14" font-weight="normal">→ 3V3_SYS（TP）</text>
+<rect x="700" y="230" width="190" height="70" rx="8" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/>
+<text x="795.0" y="260.0" text-anchor="middle" font-size="17" font-weight="bold">U3 + L2 + C9</text>
+<text x="795.0" y="282.0" text-anchor="middle" font-size="14" font-weight="normal">5V 电源（空位）</text>
+<rect x="950" y="230" width="190" height="70" rx="8" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/>
+<text x="1045.0" y="260.0" text-anchor="middle" font-size="17" font-weight="bold">J11 人脸口</text>
+<text x="1045.0" y="282.0" text-anchor="middle" font-size="14" font-weight="normal">空位，R53/R54</text>
+<rect x="1190" y="230" width="180" height="70" rx="8" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/>
+<text x="1280.0" y="260.0" text-anchor="middle" font-size="17" font-weight="bold">U6</text>
+<text x="1280.0" y="282.0" text-anchor="middle" font-size="14" font-weight="normal">空位，用途待查</text>
+<rect x="700" y="340" width="190" height="70" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="795.0" y="370.0" text-anchor="middle" font-size="17" font-weight="bold">U5 L9110S?</text>
+<text x="795.0" y="392.0" text-anchor="middle" font-size="14" font-weight="normal">双极型 H 桥</text>
+<rect x="950" y="340" width="190" height="70" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="1045.0" y="370.0" text-anchor="middle" font-size="17" font-weight="bold">J2 电机</text>
+<text x="1045.0" y="392.0" text-anchor="middle" font-size="14" font-weight="normal">4P</text>
+<rect x="470" y="470" width="260" height="120" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="600.0" y="503.0" text-anchor="middle" font-size="17" font-weight="bold">U2 主控 SoC</text>
+<text x="600.0" y="525.0" text-anchor="middle" font-size="14" font-weight="normal">Silicon Labs EFR32?</text>
+<text x="600.0" y="547.0" text-anchor="middle" font-size="14" font-weight="normal">QFN48，X1 晶振</text>
+<text x="600.0" y="569.0" text-anchor="middle" font-size="14" font-weight="normal">7 针烧录口</text>
+<rect x="800" y="470" width="170" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="885.0" y="495.0" text-anchor="middle" font-size="17" font-weight="bold">L1/C6/C7</text>
+<text x="885.0" y="517.0" text-anchor="middle" font-size="14" font-weight="normal">π 匹配</text>
+<rect x="1030" y="470" width="170" height="60" rx="8" fill="#fdecec" stroke="#d33" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="1115.0" y="495.0" text-anchor="middle" font-size="17" font-weight="bold">天线?</text>
+<text x="1115.0" y="517.0" text-anchor="middle" font-size="14" font-weight="normal">照片上没找到</text>
+<rect x="800" y="560" width="170" height="60" rx="8" fill="#fdecec" stroke="#d33" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="885.0" y="585.0" text-anchor="middle" font-size="17" font-weight="bold">U8 SOP8</text>
+<text x="885.0" y="607.0" text-anchor="middle" font-size="14" font-weight="normal">功放/语音?</text>
+<rect x="1030" y="560" width="170" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="1115.0" y="585.0" text-anchor="middle" font-size="17" font-weight="bold">J12 喇叭</text>
+<text x="1115.0" y="607.0" text-anchor="middle" font-size="14" font-weight="normal">2P</text>
+<rect x="80" y="450" width="240" height="80" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="200.0" y="485.0" text-anchor="middle" font-size="17" font-weight="bold">J7 指纹</text>
+<text x="200.0" y="507.0" text-anchor="middle" font-size="14" font-weight="normal">6P 立式</text>
+<rect x="80" y="620" width="240" height="90" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="200.0" y="649.0" text-anchor="middle" font-size="17" font-weight="bold">U10 NFC 读卡</text>
+<text x="200.0" y="671.0" text-anchor="middle" font-size="14" font-weight="normal">QFN32 + X2 27.12M?</text>
+<text x="200.0" y="693.0" text-anchor="middle" font-size="14" font-weight="normal">EMC 滤波 + 匹配</text>
+<rect x="80" y="770" width="240" height="70" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="200.0" y="800.0" text-anchor="middle" font-size="17" font-weight="bold">NFC 线圈</text>
+<text x="200.0" y="822.0" text-anchor="middle" font-size="14" font-weight="normal">PCB 走线，5/8 键四周</text>
+<rect x="470" y="680" width="260" height="80" rx="8" fill="#fdecec" stroke="#d33" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="600.0" y="715.0" text-anchor="middle" font-size="17" font-weight="bold">U9 TSSOP24 / U11 QFN32</text>
+<text x="600.0" y="737.0" text-anchor="middle" font-size="14" font-weight="normal">触摸 / LED 驱动（待查）</text>
+<rect x="800" y="680" width="260" height="80" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="930.0" y="715.0" text-anchor="middle" font-size="17" font-weight="bold">12 键触摸焊盘</text>
+<text x="930.0" y="737.0" text-anchor="middle" font-size="14" font-weight="normal">+ 12 颗背光 LED D5–D16</text>
+<rect x="800" y="790" width="260" height="60" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="930.0" y="815.0" text-anchor="middle" font-size="17" font-weight="bold">测试点</text>
+<text x="930.0" y="837.0" text-anchor="middle" font-size="14" font-weight="normal">3V3 / 3V3_SYS / 5V / VBAT / G</text>
+<path d="M200,160 L260,160" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M200,260 L260,260" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M410,160 L470,195" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M410,260 L470,225" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M640,190 L700,155" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M890,155 L950,155" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<path d="M640,215 L700,265" fill="none" stroke="#999" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#adnp)"/>
+<path d="M890,265 L950,265" fill="none" stroke="#999" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#adnp)"/>
+<path d="M640,235 L670,235 L670,375 L700,375" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M890,375 L950,375" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M890,175 L920,175 L920,440 L600,440 L600,470" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<text x="640" y="434" text-anchor="middle" font-size="13" fill="#d48a00">3V3</text>
+<path d="M730,500 L800,500" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M970,500 L1030,500" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<path d="M730,560 L765,560 L765,590 L800,590" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<path d="M970,590 L1030,590" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<path d="M470,500 L320,490" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<text x="395.0" y="489.0" text-anchor="middle" font-size="13" fill="#d48a00">UART?</text>
+<path d="M470,560 L320,650" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<text x="395.0" y="599.0" text-anchor="middle" font-size="13" fill="#d48a00">SPI/I²C?</text>
+<path d="M200,710 L200,770" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M600,590 L600,680" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<text x="650" y="640" text-anchor="middle" font-size="13" fill="#d48a00">I²C/GPIO?</text>
+<path d="M730,720 L800,720" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M700,470 L700,455 L760,455 L760,410" fill="none" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ainf)"/>
+<text x="820" y="432" text-anchor="middle" font-size="13" fill="#d48a00">IN1/IN2?</text>
+</svg>
