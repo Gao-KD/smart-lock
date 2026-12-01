@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Gao-KD/smart-lock/common/slpgo/simnet"
@@ -18,6 +19,9 @@ import (
 type Registry struct {
 	Tenant string
 	Layout simnet.Layout
+	// Routes: BLE edition, the gateway each lock is connected through now
+	// (from up/link). nil or no entry: the layout's default gateway.
+	Routes *Routes
 }
 
 func (r Registry) Lock(_ context.Context, eui uint64) (dispatch.LockInfo, error) {
@@ -25,7 +29,40 @@ func (r Registry) Lock(_ context.Context, eui uint64) (dispatch.LockInfo, error)
 	if !ok || b != r.Layout.Building || f < 1 || f > r.Layout.Floors || room < 1 || room > r.Layout.Rooms {
 		return dispatch.LockInfo{}, errors.New("not found")
 	}
-	return dispatch.LockInfo{EUI: eui, Tenant: r.Tenant, Gateway: simnet.GatewayID(b, r.Layout.GatewayOfFloor(f))}, nil
+	gw := simnet.GatewayID(b, r.Layout.GatewayOf(f, room))
+	if g, ok := r.Routes.Get(eui); ok {
+		gw = g
+	}
+	return dispatch.LockInfo{EUI: eui, Tenant: r.Tenant, Gateway: gw}, nil
+}
+
+// Routes is the live lock -> gateway table of the BLE edition: a lock is
+// reachable through the gateway that last reported its link up (primary or
+// backup). Production keeps it in the database next to the binding.
+type Routes struct {
+	mu sync.Mutex
+	m  map[uint64]string
+}
+
+func NewRoutes() *Routes { return &Routes{m: map[uint64]string{}} }
+
+func (r *Routes) Get(eui uint64) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g, ok := r.m[eui]
+	return g, ok
+}
+
+func (r *Routes) Set(eui uint64, gw string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.m[eui] = gw
+	r.mu.Unlock()
 }
 
 func (r Registry) GatewaysOfBuilding(_ context.Context, _, building string) ([]string, error) {

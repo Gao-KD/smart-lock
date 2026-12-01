@@ -53,6 +53,10 @@ type LockView struct {
 	AutolockS  int            `json:"autolock_s,omitempty"`
 	Remote     *bool          `json:"remote_allowed,omitempty"`
 	Reconnects int            `json:"reconnects"`
+	// BLE edition: connection state reported by the gateways (up/link).
+	LinkUp    bool   `json:"link_up,omitempty"`
+	LinkRole  string `json:"link_role,omitempty"`
+	LinkDowns int    `json:"link_downs,omitempty"`
 
 	upseq      uint32 // highest UPSEQ accepted
 	upseqValid bool
@@ -87,6 +91,9 @@ type GatewayView struct {
 	OnlineLocks int       `json:"online_locks"`
 	Pending     int       `json:"pending"`
 	Period      uint32    `json:"period"`
+	Radio       string    `json:"radio,omitempty"`
+	Connections int       `json:"connections,omitempty"`
+	MaxConns    int       `json:"max_conns,omitempty"`
 	Channels    int       `json:"channels"`
 	Slots       int       `json:"slots"`
 	PeriodMs    int       `json:"period_ms"`
@@ -108,13 +115,13 @@ type Console struct {
 }
 
 func New(tenant string, layout simnet.Layout, svc *dispatch.Service, offlineAfter time.Duration) *Console {
-	c := &Console{Tenant: tenant, Reg: Registry{Tenant: tenant, Layout: layout}, Svc: svc,
+	c := &Console{Tenant: tenant, Reg: Registry{Tenant: tenant, Layout: layout, Routes: NewRoutes()}, Svc: svc,
 		OfflineAfter: offlineAfter, locks: map[uint64]*LockView{}, gws: map[string]*GatewayView{}}
 	for f := 1; f <= layout.Floors; f++ {
 		for r := 1; r <= layout.Rooms; r++ {
 			eui := simnet.LockEUI(layout.Building, f, r)
 			c.locks[eui] = &LockView{EUI: fmt.Sprintf("%016x", eui), Room: simnet.RoomName(f, r), Floor: f, RoomNo: r,
-				Gateway: simnet.GatewayID(layout.Building, layout.GatewayOfFloor(f))}
+				Gateway: simnet.GatewayID(layout.Building, layout.GatewayOf(f, r))}
 		}
 	}
 	return c
@@ -218,6 +225,16 @@ func (c *Console) HandleUplink(gateway, kind string, payload []byte) {
 			l.LastSeen = time.Now()
 		}
 		c.mu.Unlock()
+	case "up/link":
+		var lm linkMsg
+		if json.Unmarshal(payload, &lm) != nil {
+			return
+		}
+		eui, err := strconv.ParseUint(lm.LockEUI, 16, 64)
+		if err != nil {
+			return
+		}
+		c.onLink(gateway, eui, lm)
 	case "up/status":
 		var s GatewayView
 		if json.Unmarshal(payload, &s) != nil {
@@ -457,4 +474,65 @@ func (l *LockView) acceptUpseq(seq uint32) bool {
 	}
 	l.upseqWin |= 1 << d
 	return true
+}
+
+// linkMsg is blegw.LinkMsg (BLE edition).
+type linkMsg struct {
+	LockEUI string `json:"lock_eui"`
+	State   string `json:"state"`
+	Role    string `json:"role"`
+	RSSI    int    `json:"rssi"`
+	Reason  string `json:"reason"`
+}
+
+// onLink: a BLE gateway reports a lock's connection up or down. "up" moves
+// the lock's route to that gateway (primary or backup) and re-sends parked
+// commands through it; "down" from the gateway that is not the current
+// route is stale and ignored.
+func (c *Console) onLink(gateway string, eui uint64, lm linkMsg) {
+	c.mu.Lock()
+	l := c.locks[eui]
+	if l == nil {
+		c.mu.Unlock()
+		return
+	}
+	cur, _ := c.Reg.Routes.Get(eui)
+	if cur == "" {
+		cur = l.Gateway
+	}
+	var text string
+	switch lm.State {
+	case "up":
+		c.Reg.Routes.Set(eui, gateway)
+		moved := l.Gateway != gateway
+		l.Gateway, l.LinkUp, l.LinkRole, l.Joined = gateway, true, lm.Role, true
+		l.LastSeen = time.Now()
+		if lm.RSSI != 0 {
+			l.RSSI = lm.RSSI
+		}
+		role := "主网关"
+		if lm.Role == "backup" {
+			role = "备用网关"
+		}
+		text = fmt.Sprintf("蓝牙连接建立: %s %s (%s)", role, gateway, lm.Reason)
+		if moved {
+			text += "，下发路由已切换"
+		}
+	case "down":
+		if gateway != cur {
+			c.mu.Unlock()
+			return
+		}
+		l.LinkUp = false
+		l.LinkDowns++
+		text = fmt.Sprintf("蓝牙连接断开: %s (%s)，门锁本地开门不受影响，等待重连", gateway, lm.Reason)
+	default:
+		c.mu.Unlock()
+		return
+	}
+	c.addEventLocked(eui, "link", text)
+	c.mu.Unlock()
+	if lm.State == "up" {
+		c.Svc.LockSeen(context.Background(), eui)
+	}
 }

@@ -36,6 +36,7 @@ func main() {
 	floors := flag.Int("floors", 12, "floors")
 	rooms := flag.Int("rooms", 30, "rooms per floor")
 	floorsPerGW := flag.Int("floors-per-gw", 6, "floors served by one gateway")
+	locksPerGW := flag.Int("locks-per-gw", 0, "BLE edition: rooms per gateway segment (0 = 433 MHz edition)")
 	offline := flag.Duration("offline-after", 95*time.Minute, "lock shown offline after this long without uplink (3 heartbeats + margin)")
 	flag.Parse()
 
@@ -53,11 +54,12 @@ func main() {
 		log.Printf("embedded MQTT broker on %s", *embedded)
 	}
 
-	layout := simnet.Layout{Building: *building, Floors: *floors, Rooms: *rooms, FloorsPerGW: *floorsPerGW}
+	layout := simnet.Layout{Building: *building, Floors: *floors, Rooms: *rooms, FloorsPerGW: *floorsPerGW, LocksPerGW: *locksPerGW}
 	pub := &mqttPublisher{}
-	reg := console.Registry{Tenant: *tenant, Layout: layout}
+	reg := console.Registry{Tenant: *tenant, Layout: layout, Routes: console.NewRoutes()}
 	svc := dispatch.New(dispatch.Config{}, reg, console.Sealer{}, pub)
 	con := console.New(*tenant, layout, svc, *offline)
+	con.Reg = reg                              // one route table for dispatch and console
 	go con.RunBackground(context.Background()) // pulls missing lock records (READ_LOG)
 
 	if *locksim != "" {

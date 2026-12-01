@@ -5,6 +5,8 @@ add_library(lock_logic STATIC
     lock/credential/offline_pwd.c
     lock/app/lock_app.c
     lock/mac/lock_mac.c
+    lock/ble/ble_link.c
+    lock/ble/ble_node.c
 )
 target_include_directories(lock_logic PUBLIC
     lock/hal
@@ -12,6 +14,7 @@ target_include_directories(lock_logic PUBLIC
     lock/credential
     lock/app
     lock/mac
+    lock/ble
 )
 target_link_libraries(lock_logic PUBLIC slp)
 target_compile_options(lock_logic PRIVATE -Wall -Wextra -Werror)
@@ -31,6 +34,13 @@ if(SMARTLOCK_BUILD_TESTS)
     target_compile_options(lock_tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME lock_tests COMMAND lock_tests)
 
+    # BLE edition: link manager + lock node against a fake stack/gateway.
+    add_executable(ble_tests lock/tests/test_ble.c)
+    target_include_directories(ble_tests PRIVATE ${CMAKE_SOURCE_DIR}/common/slp/tests)
+    target_link_libraries(ble_tests PRIVATE lock_logic lock_hal_host slp_crypto_host)
+    target_compile_options(ble_tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME ble_tests COMMAND ble_tests)
+
     # The EFR32 board pin map, checked against the FG28 QFN68 facts.
     add_executable(board_tests lock/tests/test_board.c)
     target_include_directories(board_tests PRIVATE ${CMAKE_SOURCE_DIR}/common/slp/tests lock/port/efr32)
@@ -49,6 +59,17 @@ if(UNIX)
     target_include_directories(locksim PRIVATE lock/port/sim)
     target_link_libraries(locksim PRIVATE lock_logic slp_crypto_host)
     target_compile_options(locksim PRIVATE -Wall -Wextra -Werror)
+
+    # BLE edition: virtual locks running the BLE node over a simulated BLE
+    # air; gateway/cmd/blegw connects to it over UDP (port/blesim/blesim.c).
+    add_executable(blesim
+        lock/port/blesim/blesim.c
+        lock/port/sim/hal_sim.c
+        lock/port/sim/sim_net.c
+    )
+    target_include_directories(blesim PRIVATE lock/port/sim)
+    target_link_libraries(blesim PRIVATE lock_logic slp_crypto_host)
+    target_compile_options(blesim PRIVATE -Wall -Wextra -Werror)
 endif()
 
 if(SMARTLOCK_BUILD_TESTS)

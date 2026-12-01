@@ -475,6 +475,9 @@ func (s *Service) OnResult(lockEUI uint64, msgID uint32, result string) {
 // commands are re-published with their original message id, so a lock that
 // did get the first copy answers DUPLICATE instead of executing twice.
 func (s *Service) LockSeen(ctx context.Context, eui uint64) int {
+	// Re-resolve the gateway: in the BLE edition the lock may have come
+	// back through its backup gateway.
+	route, rerr := s.reg.Lock(ctx, eui)
 	s.mu.Lock()
 	ids := s.parked[eui]
 	delete(s.parked, eui)
@@ -484,6 +487,9 @@ func (s *Service) LockSeen(ctx context.Context, eui uint64) int {
 		r := s.recs[id]
 		if r == nil || r.Status != StatusFailed || now.After(r.item.ExpiresAt) {
 			continue
+		}
+		if rerr == nil && route.Gateway != "" {
+			r.Gateway = route.Gateway
 		}
 		r.Status = StatusQueued
 		r.Resends++

@@ -21,9 +21,79 @@ type Layout struct {
 	Floors      int
 	Rooms       int // rooms per floor
 	FloorsPerGW int
+	// LocksPerGW > 0 selects the BLE edition (docs/ble/protocol.md): every
+	// floor is split into segments of LocksPerGW rooms, one gateway each.
+	LocksPerGW int
 }
 
-func (l Layout) Gateways() int { return (l.Floors + l.FloorsPerGW - 1) / l.FloorsPerGW }
+func (l Layout) Gateways() int {
+	if l.LocksPerGW > 0 {
+		return l.Floors * l.BLEGatewaysPerFloor()
+	}
+	return (l.Floors + l.FloorsPerGW - 1) / l.FloorsPerGW
+}
+
+// BLEGatewaysPerFloor: segments per floor in the BLE edition.
+func (l Layout) BLEGatewaysPerFloor() int { return (l.Rooms + l.LocksPerGW - 1) / l.LocksPerGW }
+
+// BLEPrimary is the 1-based gateway index of a room's primary gateway.
+func (l Layout) BLEPrimary(floor, room int) int {
+	return (floor-1)*l.BLEGatewaysPerFloor() + (room-1)/l.LocksPerGW + 1
+}
+
+// BLEBackup is the room's backup gateway. A segment's rooms are split
+// alternately between its two nearest neighbours (the segments on either side
+// on the same floor, then the same segment one floor up, one down, two up,
+// two down),
+// so a dead gateway adds at most half a segment to any one neighbour:
+// LocksPerGW + ceil(LocksPerGW/2) must fit the controller's connections.
+// 0 = none (single gateway building).
+func (l Layout) BLEBackup(floor, room int) int {
+	gpf := l.BLEGatewaysPerFloor()
+	seg := (room - 1) / l.LocksPerGW
+	var c []int
+	if seg+1 < gpf {
+		c = append(c, (floor-1)*gpf+seg+2)
+	}
+	if seg > 0 {
+		c = append(c, (floor-1)*gpf+seg)
+	}
+	if len(c) < 2 && floor < l.Floors {
+		c = append(c, floor*gpf+seg+1)
+	}
+	if len(c) < 2 && floor > 1 {
+		c = append(c, (floor-2)*gpf+seg+1)
+	}
+	if len(c) < 2 && floor+2 <= l.Floors {
+		c = append(c, (floor+1)*gpf+seg+1)
+	}
+	if len(c) < 2 && floor > 2 {
+		c = append(c, (floor-3)*gpf+seg+1)
+	}
+	if len(c) == 0 {
+		return 0
+	}
+	return c[((room-1)%l.LocksPerGW)%len(c)]
+}
+
+// GatewayOf is the gateway a room's commands go to by default: its BLE
+// primary, or the 433 MHz gateway of its floor.
+func (l Layout) GatewayOf(floor, room int) int {
+	if l.LocksPerGW > 0 {
+		return l.BLEPrimary(floor, room)
+	}
+	return l.GatewayOfFloor(floor)
+}
+
+// BLEAddr is a simulated gateway's BLE identity address: the low 6 bytes of
+// its EUI, little-endian (the C simulator uses the same rule).
+func BLEAddr(gwEUI uint64) [6]byte {
+	var a [6]byte
+	for i := range a {
+		a[i] = byte(gwEUI >> (8 * i))
+	}
+	return a
+}
 
 // LockEUI = 0x5A00_0000_0000_0000 | building<<16 | floor<<8 | room.
 func LockEUI(building, floor, room int) uint64 {
