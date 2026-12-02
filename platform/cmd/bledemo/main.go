@@ -45,6 +45,7 @@ var scenarios = []scenario{
 	{"peak", "上下课高峰：大量本地开门 + 远程开门并发", scPeak},
 	{"failover", "网关断电：门锁切到备用网关，远程开门照常", scFailover},
 	{"shadow", "单把锁信号遮挡：断开、本地开门、重连补传", scShadow},
+	{"phone", "手机蓝牙钥匙：与网关连接同时在线，挑战应答防重放", scPhone},
 }
 
 func main() {
@@ -400,5 +401,68 @@ func scShadow() error {
 	return waitFor("room 205 reconnected and its record uploaded", 30*time.Second, func() (bool, error) {
 		st, err := room("205")
 		return err == nil && st.Ready && st.Queued == 0, err
+	})
+}
+
+type phoneRes struct {
+	Result       int  `json:"result"`
+	ResultMACOK  bool `json:"result_mac_ok"`
+	LockState    int  `json:"lock_state"`
+	GatewayReady bool `json:"gateway_ready"`
+}
+
+func phone(r, mode string) (phoneRes, error) {
+	var p phoneRes
+	s, err := ctl(strings.TrimSpace("phone " + r + " " + mode))
+	if err != nil {
+		return p, err
+	}
+	if err := json.Unmarshal([]byte(s), &p); err != nil {
+		return p, fmt.Errorf("blesim: %s", s)
+	}
+	return p, nil
+}
+
+func scPhone() error {
+	const r = "103"
+	st, err := room(r)
+	if err != nil {
+		return err
+	}
+	if !st.Ready {
+		return fmt.Errorf("room %s not connected to its gateway", r)
+	}
+	before, _ := stats()
+	p, err := phone(r, "")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("  phone token at room %s: result %d, receipt verified %v, lock state %d, gateway link up %v\n",
+		r, p.Result, p.ResultMACOK, p.LockState, p.GatewayReady)
+	if p.Result != 0 || !p.ResultMACOK || p.LockState != 1 || !p.GatewayReady {
+		return fmt.Errorf("phone key did not open next to the gateway link: %+v", p)
+	}
+	for _, c := range []struct {
+		mode string
+		want int
+		what string
+	}{{"wrong", 3, "wrong key / replayed OPEN"}, {"expired", 1, "expired token"}} {
+		time.Sleep(1500 * time.Millisecond) // the lock drops each phone after its RESULT
+		p, err := phone(r, c.mode)
+		if err != nil {
+			return err
+		}
+		if p.Result != c.want {
+			return fmt.Errorf("%s: result %d, want %d", c.what, p.Result, c.want)
+		}
+		fmt.Printf("  %s: refused (result %d)\n", c.what, p.Result)
+	}
+	after, _ := stats()
+	if after.Disconnects != before.Disconnects {
+		return fmt.Errorf("gateway links dropped during phone use")
+	}
+	return waitFor("phone access records reached the platform", 10*time.Second, func() (bool, error) {
+		s, err := room(r)
+		return err == nil && s.Queued == 0, err
 	})
 }

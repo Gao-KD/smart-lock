@@ -285,7 +285,44 @@ t=66 s   窗口结束，广播置 ANY；备网关看到 ANY 后连接、认证�
 
 - 校园卡、密码、手机蓝牙钥匙全部在**锁内**校验（凭证库在锁里，平台只负责下发/撤销），开门不经过网关，所以上下课高峰时网关和平台的负载与开门次数无关，连接断开也能开门。模拟的高峰场景里 5 s 内 80% 的房间刷卡开门，期间 20 条远程开门全部成功，没有一条连接掉线。
 - 开门记录先写锁内日志与 `upq`，连着就立刻上报，断着就等重连后补传。
-- 手机蓝牙钥匙（设计约定，本次未实现）：手机作为另一个中心直接连锁，锁的 BLE 栈预留 1 条外设连接给手机，凭证仍由 K_app 体系的离线令牌验证，与网关连接互不影响。
+- 手机蓝牙钥匙：见 8.1，手机和网关同时连在锁上，互不影响。
+
+### 8.1 手机蓝牙钥匙（与网关连接同时在线）
+
+锁同时保持两条外设连接：一条给网关（常连接），一条给手机（开门时临时连）。手机在同一个 GATT 服务里用自己的两个特征值：
+
+| 特征值 | UUID | 属性 | 方向 |
+| --- | --- | --- | --- |
+| PHONE_RX | `5a1b0004-…` | Write Without Response | 手机 → 锁 |
+| PHONE_TX | `5a1b0005-…` | Notify | 锁 → 手机 |
+
+**何时可连**：锁平时只对网关可连（白名单）。有人碰键盘或按呼叫键时，锁打开 30 s 的“手机窗口”：以 200 ms 间隔广播，广播 flags 带 `PHONE (0x20)`，这段时间不设白名单，网关连接照常保持。同一时间只接一部手机，手机连上后窗口广播暂停，手机断开后若窗口未过再恢复。网关断线时（锁本来就在广播找网关），同一条广播同时服务网关和手机，间隔取两者中较快的。
+
+**令牌与密钥**：平台给手机下发两样东西（走 App 的 TLS 通道，不经过网关）：
+
+- 令牌公开部分 `pub = USER_ID u32 | VALID_TO u32 | FLAGS u8`
+- 手机密钥 `K_ph = app_mac(K_app, EUI, "BK1"|pub) ‖ app_mac(K_app, EUI, "BK2"|pub)`（16 字节）
+
+锁用自己的 K_app 现场算出同一个 K_ph（存成一次性的易失密钥，用完即删）。K_ph 和令牌 MAC 从不在空中出现。
+
+**挑战应答**：
+
+```
+手机 ── 连接 ───────────────────────────────▶ 锁（手机窗口内，第二条连接）
+     ◀── CHALLENGE 0x01 | ver | EUI 8 | nonce_l 8 ───────────── (18 B)
+     ── OPEN 0x02 | pub 9 | nonce_p 8 | proof 8 ───────────▶   (26 B)
+          proof = app_mac(K_ph, EUI, "BKO"|pub|nonce_l|nonce_p)
+                                         锁：算 K_ph，验 proof，再按令牌规则判（有效期、反锁、宿管位）
+     ◀── RESULT 0x03 | result | mac 4 ─────────────────────── (6 B)
+          mac = app_mac(K_ph, EUI, "BKR"|result|nonce_l|nonce_p)[0..3]
+锁 1 s 后断开手机；手机 10 s 不发 OPEN 也会被断开
+```
+
+- **防重放**：nonce_l 每次连接都换，录下来的 OPEN 换一次连接就作废（模拟和单元测试都验证了重放被拒）。
+- **手机能验证回执**：RESULT 带 K_ph 的 MAC，假冒的锁骗不了 App 显示“已开门”。
+- **记录**：成功和失败都记为开门记录（凭证类型“手机蓝牙”），经网关上报；网关断线时先存锁里。
+- 每次连接只接受一个 OPEN。
+- 互通测试向量：`common/slpgo/ble/phone_test.go` 与 `firmware/lock/tests/test_ble.c`（`test_phone_vector`）共用。
 
 ## 9. 绑定（CFG_BLE_GW）
 
@@ -299,7 +336,7 @@ t=66 s   窗口结束，广播置 ANY；备网关看到 ANY 后连接、认证�
 - 锁在 READY 时收到新绑定：当前网关还在新表里就保持连接；不在了就断开，按新表重新广播。
 - 绑定表和帧计数器都持久化（`persist_binding` / `persist_txctr`），掉电不丢。
 - 出厂（未绑定）：广播带 UNBOUND，只接受安装 App；App 写入 K_link/K_app 与第一份绑定（流程同 [provisioning.md](../provisioning.md)，传输换成 BLE）。
-- 网关侧的名单与每锁 K_link（用网关密钥包装）由平台在 `down/gw` 的网关配置里下发；模拟里网关按楼层布局自己算名单、按 EUI 派生测试密钥。
+- 网关侧的名单与每锁 K_link（用网关密钥包装）由平台在 `down/gw` 的网关配置里下发，见 10.3。
 
 ## 10. 网关 ↔ 平台（MQTT）
 
@@ -381,6 +418,36 @@ t=66 s   窗口结束，广播置 ANY；备网关看到 ANY 后连接、认证�
    - P0 紧急指令：对楼里每台网关组播；断线的锁要等重连后才会收到（是否追加单播补发留给后续）。
 6. 网关不跨网关转发：一条指令只发给当前路由网关；网关发现锁 30 s 没回来就退回 `failed: lock link down`，由平台换路由补发。
 
+### 10.3 网关配置（`down/gw`）
+
+平台给每台蓝牙网关发一份**保留消息**，网关每次连上 MQTT 都会收到最新的一份：
+
+```json
+{"radio": "ble", "version": 1764656298, "max_conns": 30,
+ "group_key": "<K_grp 链路密钥，包装后 base64>",
+ "locks": [
+   {"lock_eui": "5a00000000010101", "role": "primary", "link_key": "<K_link，包装后>"},
+   {"lock_eui": "5a00000000010121", "role": "backup",  "link_key": "…"}
+ ]}
+```
+
+- **包装**：`WrapKey = AES-CCM(K_wrap(网关), nonce(网关 EUI, 对象 EUI 低 32 位), AAD = "SLKW" | 对象 EUI, 密钥, MIC 8)`。包给 A 网关的密钥在 B 网关上打不开，换了锁的 EUI 也打不开。量产时 K_wrap 在网关的安全芯片里，解包也在芯片里做。
+- **version** 只增不减，网关忽略旧版本。
+- **增删改**：新锁加入后马上去连；角色或密钥变了直接替换；名单里删掉的锁会被断开，它排队的指令以 `failed: lock not bound to this gateway` 退回平台，由平台换路由补发。
+- **断网开机**：网关把最后一份配置存在本地（`-config`），重启时先按它服务，不用等回传恢复。
+- 代码：`common/slpgo/ble/gwconfig.go`、`gateway/cmd/blegw`（`gwConfig.apply`）、`gateway/internal/blegw`（`Manager.SetLocks`）、`platform/internal/console/blecfg.go`。
+
+### 10.4 网关发件箱（回传断开时不丢数据）
+
+锁收到网关的 ACK 就把记录从自己的队列删掉，所以从那一刻起网关是唯一持有者。网关的上行（`up/event`、`up/result`、`up/ack`、`up/link`）都经过发件箱：
+
+- 回传正常、发件箱为空：直接发，等到 broker 的 PUBACK（QoS 1，最多等 5 s）才算发出。
+- 回传断开或 PUBACK 超时：追加到磁盘文件（一行一条 JSON，写完 fsync），之后的新消息也排在后面，保证顺序。
+- 回传恢复：每秒尝试一次，按顺序发；发到一半又断了，已发的删掉、没发的留着。
+- 掉电时写了一半的最后一行在重启时被跳过；默认上限 64 MiB（约几十万条记录），满了才丢并计数。
+- `up/status` 是保留消息，只关心最新值，不进发件箱。
+- 代码：`gateway/internal/outbox`。
+
 ## 11. 安全
 
 | 威胁 | 措施 |
@@ -390,7 +457,8 @@ t=66 s   窗口结束，广播置 ANY；备网关看到 ANY 后连接、认证�
 | 冒充网关连锁 | 链路层白名单 + AUTH 挑战应答（只有持 K_link 的网关能回正确 AUTH_RSP） |
 | 冒充锁占用网关连接 | 广播带 K_link MAC、计数器单调，网关只连验证通过且在名单里的锁；认证 3 s 不过就断 |
 | 把锁挤离主网关（干扰/拒绝服务） | 6 s 后锁自己回广播，60 s 后允许备网关；干扰期间本地开门不受影响 |
-| 手机/第三方乱连 GATT | 只接受加密 SLP 帧，非法帧丢弃并计数；锁对未认证连接 2 s 后断开 |
+| 手机/第三方乱连 GATT | 平时有白名单，只有网关能连；手机窗口里陌生设备只能走手机流程，10 s 不出示有效 OPEN 就被断开 |
+| 嗅探手机开门过程再重放 | 挑战应答：OPEN 绑定当次连接的随机数，K_ph 不上空口（8.1） |
 | 改绑定把锁引到恶意网关 | 绑定只能经 K_app 端到端 CONFIG 修改；网关自己发不出来 |
 | 网关被盗 | 网关里只有包装过的 K_link（硬件安全区解包），吊销网关后平台给受影响的锁换绑并轮换密钥 |
 
@@ -400,7 +468,7 @@ t=66 s   窗口结束，广播置 ANY；备网关看到 ANY 后连接、认证�
 | --- | --- | --- | --- | --- |
 | 单锁遮挡 / 干扰 | 6 s 后断开，本地开门照常，记录存锁里 | `up/link down`；30 s 后退回该锁的指令 | 管理指令挂起 | 遮挡消失后约 1–4 s 回连并补传 |
 | 主网关断电 | 6 s 断开，60 s 后允许备网关 | 邻居网关各接管一半 | 路由自动切换，挂起指令补发 | 约 66 s 全部接管 |
-| 网关断网（BLE 正常） | 不受影响 | 指令进不来；量产网关需把事件存进持久队列（模拟版网关未实现，断网期间的事件会丢） | LWT → 网关离线告警 | 回传恢复后补传 |
+| 网关断网（BLE 正常） | 不受影响 | 指令进不来；开门记录、结果、`up/link` 写进网关的磁盘发件箱（10.4） | LWT → 网关离线告警 | 回传恢复后按原顺序补传，网关重启也不丢 |
 | 整栋楼停电恢复 | 10 s 主网关优先 | 每台依次连自己的锁（≈ 每把 100–300 ms） | 160 把锁约 1 s 内全部就绪（模拟） | |
 | 锁低电量 | 延迟 29（每 3 s 听），广播 5 s | ACK 超时自动放宽到 3.5 s | 低电告警 | |
 | 认证失败（密钥不一致） | 2 s 断开，计 auth_fail | 3 s 断开，1 s 后才会再试 | 需要人工处理（换绑/重写密钥） | |
@@ -411,11 +479,12 @@ t=66 s   窗口结束，广播置 ANY；备网关看到 ANY 后连接、认证�
 scripts/blesim.sh                          # 默认 4 层 × 40 间 = 160 把锁，8 台蓝牙网关（每台主管 20 间）
 FLOORS=6 ROOMS=30 LOCKS_PER_GW=15 scripts/blesim.sh
 # 打开 http://localhost:8080 ；另开终端：
-(cd platform && go run ./cmd/bledemo all)  # 或单个场景：connect bulk peak failover shadow
+(cd platform && go run ./cmd/bledemo all)  # 或单个场景：connect bulk peak failover shadow phone
 ```
 
 - `blesim`（C）：每把虚拟锁运行门锁固件的真实代码（`lock_app` + `ble_node` + SLP + 两层加密），加一个模拟的 BLE 控制器与空口：每把锁在主、备两台网关的覆盖范围内（约 -62 / -78 dBm），按连接事件计时（下行等锁下一次醒来，上行等下一个 100 ms 事件），遮挡与网关断电会触发真实的监督超时。
-- `blegw`（Go）：真实网关程序，模拟模式下 BLE 控制器换成到 blesim 的 UDP（线格式见 `common/slpgo/simnet/blesim.go`），MQTT 连平台。
+- `blegw`（Go）：真实网关程序，模拟模式下 BLE 控制器换成到 blesim 的 UDP（线格式见 `common/slpgo/simnet/blesim.go`），MQTT 连平台；门锁名单和密钥来自平台的 `down/gw`，发件箱与配置缓存在 `.blesim/state/`。
+- 模拟器控制口：`phone <房间> [wrong|expired|admin]` 模拟学生手机在门口用蓝牙钥匙开门。
 - 平台带内置 MQTT broker，Web 控制台显示每把锁连在哪台网关、主/备角色、断线次数，网关显示连接数。
 
 端到端场景（`platform/cmd/bledemo`）在 4 层 × 40 间、8 台网关下的一次实测：
@@ -427,8 +496,11 @@ FLOORS=6 ROOMS=30 LOCKS_PER_GW=15 scripts/blesim.sh
 | peak | 5 s 内 80% 房间刷卡开门 + 20 条远程开门 | 本地开门 132 次，远程开门全部成功（最慢 888 ms），无连接掉线，记录全部上传 |
 | failover | 主网关断电 | 66.9 s 后备网关接管，20 把锁全部转移，经备网关远程开门成功 |
 | shadow | 单锁遮挡 | 6.0 s 断开，离线刷卡开门，遮挡消失后 4.6 s 回连并补传记录 |
+| phone | 手机蓝牙钥匙 | 网关连接不断的同时手机开门成功、回执校验通过；错误密钥/重放、过期令牌被拒；记录 0.2 s 内到平台 |
 
-单元测试：`ctest`（含 `ble_tests`：链路状态机、广播向量、节点与假网关的认证/下发/组播/换绑），`common/slpgo/ble`（Go 镜像与互通向量），`common/slpgo/simnet`（备网关分摊上限），`gateway/internal/blegw`（连接调度、MaxConns、备网关等 ANY、伪造广播/认证、断线重排与退回、组播与防重放）。
+回传断开（手动验证）：停掉平台（内置 broker 一起停）后在 5 个房间刷卡，记录进了网关发件箱；平台重启后 5 条记录全部按顺序到达。
+
+单元测试：`ctest`（含 `ble_tests`：链路状态机、广播向量、节点与假网关的认证/下发/组播/换绑），`common/slpgo/ble`（Go 镜像与互通向量），`common/slpgo/simnet`（备网关分摊上限），`gateway/internal/blegw`（连接调度、MaxConns、备网关等 ANY、伪造广播/认证、断线重排与退回、组播与防重放、`SetLocks` 增删锁），`gateway/internal/outbox`（顺序、掉电半行、发一半断开、容量上限、断网恢复）；手机钥匙：开门、回执、重放、错误密钥、过期、超时、窗口关闭、网关断线时开门。
 
 模拟不验证的：真实射频距离与穿墙、2.4 GHz Wi-Fi 共存、实际功耗、控制器在 30 条连接下的调度抖动——这些要用开发板实测。
 
@@ -439,11 +511,13 @@ FLOORS=6 ROOMS=30 LOCKS_PER_GW=15 scripts/blesim.sh
 | `common/slp/include/slp/ble.h`、`common/slp/src/ble.c` | BLE 常量、MAC 命令、广播构造/解析/验证、时序参数 |
 | `common/slp/include/slp/app.h` | `SLP_TLV_CFG_BLE_GW = 0x50` |
 | `firmware/lock/ble/ble_link.[ch]` | 门锁链路状态机（无 I/O，返回动作位） |
-| `firmware/lock/ble/ble_node.[ch]` | 门锁 BLE 节点：认证、收发、ACK、心跳、upq、绑定；硬件移植只需实现 `ble_node_ops_t` |
+| `firmware/lock/ble/ble_node.[ch]` | 门锁 BLE 节点：认证、收发、ACK、心跳、upq、绑定、手机钥匙；硬件移植只需实现 `ble_node_ops_t` |
 | `firmware/lock/port/blesim/blesim.c` | 虚拟门锁 + 模拟 BLE 控制器/空口 |
 | `common/slpgo/ble` | Go 镜像（网关用） |
 | `common/slpgo/simnet` | 楼层布局：主/备网关分配、网关 EUI 与 BLE 地址；blesim UDP 线格式 |
-| `gateway/internal/blegw` | 网关 BLE 连接管理器（连接调度、认证、每锁队列、重发、组播、`up/link`） |
+| `gateway/internal/blegw` | 网关 BLE 连接管理器（连接调度、认证、每锁队列、重发、组播、`up/link`、`SetLocks`） |
+| `gateway/internal/outbox` | 网关发件箱：回传断开时上行落盘，恢复后按序补传 |
+| `common/slpgo/ble/phone.go`、`gwconfig.go` | 手机钥匙（平台/手机侧）、网关配置与密钥包装 |
 | `gateway/cmd/blegw` | 网关程序（模拟模式） |
 | `platform/internal/console`、`platform/internal/dispatch` | `up/link` 处理、动态路由、挂起指令按新路由补发 |
 | `platform/cmd/bledemo`、`scripts/blesim.sh` | 端到端场景与一键启动 |

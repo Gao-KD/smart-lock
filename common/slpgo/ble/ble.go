@@ -54,6 +54,7 @@ const (
 	FlagLowBatt = 0x04
 	FlagReturn  = 0x08 // left a backup to return to the primary
 	FlagUnbound = 0x10
+	FlagPhone   = 0x20 // keypad touched: a phone key may connect now
 )
 
 // CompanyID of the manufacturer data (0xFFFF = test id).

@@ -105,6 +105,10 @@ typedef struct {
     uint32_t       awake_until;   /* lock listens on every event until then */
     uint16_t       ci_ms, lat;
     airfifo_t      dn, up;
+    /* a phone at the door (ctrl "phone") */
+    bool           ph_conn, ph_drop;
+    uint8_t        ph_rx[32];
+    size_t         ph_rx_len;
     lock_state_t   last_state;
 } vlock_t;
 
@@ -211,8 +215,23 @@ static void op_params(void *ctx, uint16_t i, uint16_t lat, uint16_t to)
 
 static void op_log(void *ctx, const char *m) { vlog(ctx, "%s", m); }
 
+static void op_phone_send(void *ctx, const uint8_t *d, size_t n)
+{
+    vlock_t *lk = ctx;
+    if (n <= sizeof(lk->ph_rx)) {
+        memcpy(lk->ph_rx, d, n);
+        lk->ph_rx_len = n;
+    }
+}
+
+static void op_phone_disconnect(void *ctx) { ((vlock_t *)ctx)->ph_drop = true; }
+
+static void reply(const struct sockaddr_in *to, const char *s);
+static void phone_at_door(vlock_t *lk, const char *mode, const struct sockaddr_in *from);
+
 static const ble_node_ops_t ops = { .send = op_send, .adv = op_adv, .disconnect = op_disconnect,
-                                    .conn_params = op_params, .log = op_log };
+                                    .conn_params = op_params, .log = op_log,
+                                    .phone_send = op_phone_send, .phone_disconnect = op_phone_disconnect };
 
 static void addr_of(int g, uint8_t out[6])
 {
@@ -365,8 +384,11 @@ static void on_ctrl(char *line, const struct sockaddr_in *from)
     if (!cmd) return;
     if (!strcmp(cmd, "stats")) {
         int ready = 0, adv = 0, backup = 0, queued = 0;
+        unsigned long ph_ok = 0, ph_no = 0;
         for (int k = 0; k < nlocks; k++) {
             vlock_t *lk = &locks[k];
+            ph_ok += lk->node.phone_opens;
+            ph_no += lk->node.phone_denied;
             if (ble_node_ready(&lk->node)) {
                 ready++;
                 if (lk->node.link.gw[lk->node.link.cur].role == SLB_ROLE_BACKUP) backup++;
@@ -377,8 +399,10 @@ static void on_ctrl(char *line, const struct sockaddr_in *from)
         }
         snprintf(out, sizeof(out),
                  "{\"locks\":%d,\"gateways\":%d,\"ready\":%d,\"on_backup\":%d,\"advertising\":%d,\"queued_records\":%d,"
-                 "\"connects\":%lu,\"disconnects\":%lu,\"takeovers\":%lu,\"door_opens\":%lu,\"notifies\":%lu,\"writes\":%lu,\"advs\":%lu}",
-                 nlocks, ngw, ready, backup, adv, queued, st_conn, st_disc, st_takeover, st_opens, st_notify, st_write, st_adv);
+                 "\"connects\":%lu,\"disconnects\":%lu,\"takeovers\":%lu,\"door_opens\":%lu,\"notifies\":%lu,\"writes\":%lu,\"advs\":%lu,"
+                 "\"phone_opens\":%lu,\"phone_denied\":%lu}",
+                 nlocks, ngw, ready, backup, adv, queued, st_conn, st_disc, st_takeover, st_opens, st_notify, st_write, st_adv,
+                 ph_ok, ph_no);
         reply(from, out);
         return;
     }
@@ -432,6 +456,8 @@ static void on_ctrl(char *line, const struct sockaddr_in *from)
     } else if (!strcmp(cmd, "card")) {
         open_door(lk);
         reply(from, "OK");
+    } else if (!strcmp(cmd, "phone")) {
+        phone_at_door(lk, a2, from);
     } else if (!strcmp(cmd, "block") && a2) {
         lk->blocked_until = now_ms() + (uint32_t)atoi(a2) * 1000u;
         vlog(lk, "信号被遮挡 %s 秒", a2);
@@ -439,6 +465,63 @@ static void on_ctrl(char *line, const struct sockaddr_in *from)
     } else {
         reply(from, "ERR command");
     }
+}
+
+/* A student's phone at the door: touch the keypad (phone window), connect
+ * as a second central, answer the CHALLENGE with a token issued for this
+ * room ("phone <room> [ok|expired|wrong|admin]"). The phone gets K_ph the way
+ * the platform would derive it. */
+static void phone_at_door(vlock_t *lk, const char *mode, const struct sockaddr_in *from)
+{
+    char out[256];
+    uint32_t t = now_ms();
+    hal_sim_cur = &lk->hw;
+    ble_node_phone_wake(&lk->node, t);
+    if (shadowed(lk) || lk->ph_conn || !(lk->adv_allow & SLB_ALLOW_PHONE)) {
+        reply(from, "ERR lock not phone-connectable");
+        return;
+    }
+    static const uint8_t paddr[6] = { 0x01, 0x45, 0x4E, 0x4F, 0x48, 0x50 };
+    lk->ph_rx_len = 0;
+    if (ble_node_on_connect(&lk->node, paddr, t) != BLE_CONN_PHONE || lk->ph_rx_len != SLB_PH_CHALLENGE_LEN) {
+        reply(from, "ERR phone refused");
+        return;
+    }
+    lk->ph_conn = true;
+    uint8_t ch[SLB_PH_CHALLENGE_LEN];
+    memcpy(ch, lk->ph_rx, sizeof(ch));
+    bool expired = mode && !strcmp(mode, "expired"), wrong = mode && !strcmp(mode, "wrong");
+    uint32_t user = 100000u + (uint32_t)(lk->floor * 100 + lk->room);
+    uint32_t valid_to = hal_unix_time() + (expired ? (uint32_t)-60 : 3600u);
+    uint8_t pub[SLB_PH_PUB_LEN], raw[16], np[SLB_PH_NONCE_LEN], open[SLB_PH_OPEN_LEN], mac[8];
+    for (int i = 0; i < 4; i++) {
+        pub[i] = (uint8_t)(user >> (8 * i));
+        pub[4 + i] = (uint8_t)(valid_to >> (8 * i));
+    }
+    pub[8] = mode && !strcmp(mode, "admin") ? SLP_CRED_F_ADMIN : 0;
+    for (int i = 0; i < (int)SLB_PH_NONCE_LEN; i++) np[i] = (uint8_t)rand();
+    slp_key_handle_t kh;
+    slb_phone_key(lk->hw.app_key, lk->eui, pub, raw);
+    if (wrong) raw[0] ^= 1;
+    if (slp_key_session_import(raw, &kh) != SLP_OK) {
+        reply(from, "ERR no session key slot");
+        return;
+    }
+    open[0] = SLB_PH_OPEN;
+    memcpy(open + 1, pub, SLB_PH_PUB_LEN);
+    memcpy(open + 1 + SLB_PH_PUB_LEN, np, SLB_PH_NONCE_LEN);
+    slb_phone_proof(kh, lk->eui, pub, ch + 10, np, open + 1 + SLB_PH_PUB_LEN + SLB_PH_NONCE_LEN);
+    lk->ph_rx_len = 0;
+    ble_node_on_phone_rx(&lk->node, open, sizeof(open), now_ms());
+    bool got = lk->ph_rx_len == SLB_PH_RESULT_LEN;
+    bool mac_ok = got && slb_phone_result_mac(kh, lk->eui, lk->ph_rx[1], ch + 10, np, mac) == SLP_OK &&
+                  memcmp(mac, lk->ph_rx + 2, 4) == 0;
+    slp_key_session_destroy(kh);
+    vlog(lk, "手机蓝牙钥匙: 结果 %d%s", got ? lk->ph_rx[1] : -1, mac_ok ? "" : " (回执校验失败)");
+    snprintf(out, sizeof(out), "{\"result\":%d,\"result_mac_ok\":%s,\"lock_state\":%d,\"gateway_ready\":%s}",
+             got ? lk->ph_rx[1] : -1, mac_ok ? "true" : "false", lk->app.core.state,
+             ble_node_ready(&lk->node) ? "true" : "false");
+    reply(from, out);
 }
 
 /* ---- time ---- */
@@ -459,6 +542,10 @@ static void tick(void)
         }
         if (lk->want_disc) {
             drop_link(lk, 0x13, "门锁断开");
+        }
+        if (lk->ph_drop) {
+            lk->ph_drop = lk->ph_conn = false;
+            ble_node_on_phone_disconnect(&lk->node, t);
         }
         /* frames whose connection event has come */
         airq_t e;

@@ -90,3 +90,38 @@ int slb_adv_verify(slp_key_handle_t k_link, const slb_adv_t *a)
     }
     return diff ? SLP_ERR_FORMAT : SLP_OK;
 }
+
+/* ---- phone key ---- */
+
+int slb_phone_key(slp_key_handle_t k_app, uint64_t eui, const uint8_t pub[SLB_PH_PUB_LEN], uint8_t out[16])
+{
+    uint8_t m[3 + SLB_PH_PUB_LEN] = { 'B', 'K', '1' };
+    memcpy(m + 3, pub, SLB_PH_PUB_LEN);
+    int rc = slp_app_mac(k_app, eui, m, sizeof(m), out);
+    if (rc != SLP_OK) {
+        return rc;
+    }
+    m[2] = '2';
+    return slp_app_mac(k_app, eui, m, sizeof(m), out + 8);
+}
+
+int slb_phone_proof(slp_key_handle_t k_ph, uint64_t eui, const uint8_t pub[SLB_PH_PUB_LEN],
+                    const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
+                    uint8_t out[8])
+{
+    uint8_t m[3 + SLB_PH_PUB_LEN + 2 * SLB_PH_NONCE_LEN] = { 'B', 'K', 'O' };
+    memcpy(m + 3, pub, SLB_PH_PUB_LEN);
+    memcpy(m + 3 + SLB_PH_PUB_LEN, nonce_l, SLB_PH_NONCE_LEN);
+    memcpy(m + 3 + SLB_PH_PUB_LEN + SLB_PH_NONCE_LEN, nonce_p, SLB_PH_NONCE_LEN);
+    return slp_app_mac(k_ph, eui, m, sizeof(m), out);
+}
+
+int slb_phone_result_mac(slp_key_handle_t k_ph, uint64_t eui, uint8_t result,
+                         const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
+                         uint8_t out[8])
+{
+    uint8_t m[4 + 2 * SLB_PH_NONCE_LEN] = { 'B', 'K', 'R', result };
+    memcpy(m + 4, nonce_l, SLB_PH_NONCE_LEN);
+    memcpy(m + 4 + SLB_PH_NONCE_LEN, nonce_p, SLB_PH_NONCE_LEN);
+    return slp_app_mac(k_ph, eui, m, sizeof(m), out);
+}

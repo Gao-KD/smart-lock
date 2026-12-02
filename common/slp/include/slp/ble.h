@@ -39,6 +39,8 @@ extern "C" {
 #define SLB_UUID_SERVICE 0x0001u
 #define SLB_UUID_RX      0x0002u
 #define SLB_UUID_TX      0x0003u
+#define SLB_UUID_PHONE_RX 0x0004u /* phone -> lock, Write Without Response */
+#define SLB_UUID_PHONE_TX 0x0005u /* lock -> phone, Notify */
 
 /* Roles a gateway has for a lock (binding, CFG_BLE_GW). */
 #define SLB_ROLE_PRIMARY 0x01u
@@ -82,6 +84,7 @@ enum {
 #define SLB_ADV_F_LOW_BATT 0x04u
 #define SLB_ADV_F_RETURN   0x08u /* lock left a backup to return to its primary */
 #define SLB_ADV_F_UNBOUND  0x10u /* factory state, waiting for the installer app */
+#define SLB_ADV_F_PHONE    0x20u /* someone touched the keypad: a phone key may connect now */
 
 typedef struct {
     uint8_t  version;
@@ -98,6 +101,43 @@ int slb_adv_build(slp_key_handle_t k_link, uint64_t eui, uint8_t flags, uint32_t
 int slb_adv_parse(const uint8_t *data, size_t len, slb_adv_t *out);
 /* Verifies the MAC of a parsed advertisement with the lock's K_link. */
 int slb_adv_verify(slp_key_handle_t k_link, const slb_adv_t *a);
+
+/* ---- phone key (docs/ble/protocol.md, section 8.1) ----
+ * A phone connects as a second central next to the gateway, on its own
+ * characteristics, after someone touched the keypad (the lock advertises
+ * with SLB_ADV_F_PHONE for SLB_PHONE_WINDOW_MS). The platform gives the phone
+ * a token's public part pub = USER_ID u32 | VALID_TO u32 | FLAGS u8 and a
+ * phone key derived from the lock's K_app:
+ *   K_ph = app_mac(K_app, eui, "BK1" | pub) | app_mac(K_app, eui, "BK2" | pub)
+ * The phone never sends K_ph or the token MAC over the air:
+ *   lock  -> phone  CHALLENGE  0x01 | ver u8 | eui u64 | nonce_l[8]                (18)
+ *   phone -> lock   OPEN       0x02 | pub[9] | nonce_p[8] | proof[8]                (26)
+ *                   proof = app_mac(K_ph, eui, "BKO" | pub | nonce_l | nonce_p)
+ *   lock  -> phone  RESULT     0x03 | result u8 | mac[4]                            (6)
+ *                   mac = app_mac(K_ph, eui, "BKR" | result | nonce_l | nonce_p)[0..3]
+ * nonce_l is fresh per connection, so a sniffed OPEN is useless later. One
+ * OPEN per connection; the lock drops the phone after the RESULT. */
+#define SLB_PH_CHALLENGE 0x01u
+#define SLB_PH_OPEN      0x02u
+#define SLB_PH_RESULT    0x03u
+#define SLB_PH_VERSION   1u
+#define SLB_PH_NONCE_LEN 8u
+#define SLB_PH_PUB_LEN   9u
+#define SLB_PH_CHALLENGE_LEN 18u
+#define SLB_PH_OPEN_LEN      26u
+#define SLB_PH_RESULT_LEN    6u
+/* allow_mask bit for ops->adv: no filter accept list (phones may connect). */
+#define SLB_ALLOW_PHONE      0x80u
+
+/* Derives K_ph (16 bytes) from the lock's K_app. */
+int slb_phone_key(slp_key_handle_t k_app, uint64_t eui, const uint8_t pub[SLB_PH_PUB_LEN], uint8_t out[16]);
+/* proof / RESULT mac over the session. */
+int slb_phone_proof(slp_key_handle_t k_ph, uint64_t eui, const uint8_t pub[SLB_PH_PUB_LEN],
+                    const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
+                    uint8_t out[8]);
+int slb_phone_result_mac(slp_key_handle_t k_ph, uint64_t eui, uint8_t result,
+                         const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
+                         uint8_t out[8]);
 
 /* ---- timing (docs/ble/protocol.md, section 4) ---- */
 #define SLB_CONN_INTERVAL_MS   100u  /* connection interval */
@@ -117,6 +157,11 @@ int slb_adv_verify(slp_key_handle_t k_link, const slb_adv_t *a);
 #define SLB_PRIMARY_WINDOW_MS  60000u   /* after a loss only the primary may connect */
 #define SLB_BACKUP_RETURN_MS   1800000u /* on a backup this long: try the primary */
 #define SLB_RETURN_WINDOW_MS   10000u   /* how long such a return attempt lasts */
+
+#define SLB_PHONE_WINDOW_MS    30000u   /* phone-connectable after a keypad touch */
+#define SLB_PHONE_ADV_MS       200u     /* advertising interval in that window */
+#define SLB_PHONE_TIMEOUT_MS   10000u   /* phone connected without a valid OPEN */
+#define SLB_PHONE_LINGER_MS    1000u    /* after the RESULT, before the lock drops the phone */
 
 #ifdef __cplusplus
 }

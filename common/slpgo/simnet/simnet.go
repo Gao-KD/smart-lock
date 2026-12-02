@@ -134,6 +134,7 @@ const (
 	TagApp     = 'A' // K_app(lock)
 	TagGrpLink = 'G' // K_grp link key (gateway EUI)
 	TagGrpApp  = 'g' // K_grp app key (gateway EUI)
+	TagGwWrap  = 'W' // gateway key-wrapping key (its secure element on hardware)
 )
 
 // Key = AES-128_master( tag | 0^7 | EUI (big-endian) ).

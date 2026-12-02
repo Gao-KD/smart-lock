@@ -212,6 +212,27 @@ int slp_ccm_decrypt(slp_key_handle_t key, const uint8_t nonce[SLP_NONCE_LEN],
     return slp_ccm_decrypt_raw(keys[key], nonce, aad, aad_len, buf, len, mic_len);
 }
 
+int slp_key_session_import(const uint8_t key[16], slp_key_handle_t *out)
+{
+    for (slp_key_handle_t h = SLP_HOST_MAX_KEYS - SLP_HOST_SESSION_KEYS; h < SLP_HOST_MAX_KEYS; h++) {
+        if (!key_set[h]) {
+            memcpy(keys[h], key, 16);
+            key_set[h] = true;
+            *out = h;
+            return SLP_OK;
+        }
+    }
+    return SLP_ERR_NOSPACE;
+}
+
+void slp_key_session_destroy(slp_key_handle_t key)
+{
+    if (key >= SLP_HOST_MAX_KEYS - SLP_HOST_SESSION_KEYS && key < SLP_HOST_MAX_KEYS) {
+        memset(keys[key], 0, 16);
+        key_set[key] = false;
+    }
+}
+
 int slp_kdf_derive(slp_key_slot_t out_slot, const uint8_t *info, size_t info_len)
 {
     (void)out_slot;

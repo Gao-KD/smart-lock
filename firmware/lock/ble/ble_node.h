@@ -28,6 +28,12 @@
 extern "C" {
 #endif
 
+/* Who a new central is (ble_node_on_connect). REJECT: the port drops that
+ * connection (only that one: the gateway link, if any, stays). */
+typedef enum { BLE_CONN_REJECT = 0, BLE_CONN_GATEWAY, BLE_CONN_PHONE } ble_conn_kind_t;
+
+typedef enum { BLE_PH_NONE = 0, BLE_PH_CHALLENGED, BLE_PH_DONE } ble_phone_state_t;
+
 typedef struct {
     /* One SLP frame to the connected gateway (GATT notification on TX). */
     void (*send)(void *ctx, const uint8_t *frame, size_t len);
@@ -43,6 +49,10 @@ typedef struct {
     void (*persist_binding)(void *ctx, const ble_gw_t *gws, uint8_t n);
     /* Diagnostics. Optional. */
     void (*log)(void *ctx, const char *msg);
+    /* Phone key (second central, PHONE_TX notify / drop that link only).
+     * Optional: without them phones are never let in. */
+    void (*phone_send)(void *ctx, const uint8_t *data, size_t len);
+    void (*phone_disconnect)(void *ctx);
 } ble_node_ops_t;
 
 typedef struct {
@@ -62,8 +72,15 @@ typedef struct {
     uint32_t              rnd;
     uint8_t               adv_flags; /* flags in the advertisement now on air */
     bool                  alarm_pending;
+    /* phone key */
+    ble_phone_state_t     phone;
+    uint8_t               phone_nonce[SLB_PH_NONCE_LEN];
+    uint32_t              phone_deadline; /* drop the phone at */
+    uint32_t              phone_until;    /* phone-connectable until (keypad touch + 30 s) */
+    bool                  adv_phone;      /* advertisement on air includes SLB_ADV_F_PHONE */
     /* statistics */
     uint32_t              rx_frames, mic_fail, replays, cmds, acks_sent, uplinks;
+    uint32_t              phone_opens, phone_denied, phone_timeouts;
 } ble_node_t;
 
 void ble_node_init(ble_node_t *n, const ble_node_ops_t *ops, void *ctx, uint64_t eui, lock_app_t *app,
@@ -76,10 +93,18 @@ void ble_node_set_group_keys(ble_node_t *n, uint8_t idx, slp_key_handle_t k_grp_
 /* Binding from the factory / installer, or restored from NVM at boot. */
 void ble_node_bind(ble_node_t *n, const ble_gw_t *gws, uint8_t count, uint32_t now);
 
-/* BLE stack events. */
-void ble_node_on_connect(ble_node_t *n, const uint8_t addr[6], uint32_t now);
+/* BLE stack events. A central connected: a bound gateway goes to the link
+ * manager, anyone else is a phone if the phone window is open. */
+ble_conn_kind_t ble_node_on_connect(ble_node_t *n, const uint8_t addr[6], uint32_t now);
 void ble_node_on_disconnect(ble_node_t *n, uint32_t now);
 void ble_node_on_rx(ble_node_t *n, const uint8_t *frame, size_t len, uint32_t now);
+
+/* Phone key: someone touched the keypad / call button, so a phone may want
+ * in: advertise phone-connectable for SLB_PHONE_WINDOW_MS, also while the
+ * gateway link is up. */
+void ble_node_phone_wake(ble_node_t *n, uint32_t now);
+void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *data, size_t len, uint32_t now);
+void ble_node_on_phone_disconnect(ble_node_t *n, uint32_t now);
 
 /* Call after a local event at the door (card, keypad, alarm ...) and on
  * every wake-up: link timers, uplink queue, heartbeat, advertisement. */

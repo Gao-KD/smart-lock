@@ -29,7 +29,7 @@ static const board_sig_t sigs[] = {
     S(FP_PWR_EN, 0, 0),  S(FACE_PWR_EN, 0, 0), S(FACE_TX, 0, 0), S(FACE_RX, 0, 0),
     S(KEY_BL_EN, 0, 0),
 };
-#define NSIG ((int)(sizeof(sigs) / sizeof(sigs[0])))
+#define BOARD_NSIG ((int)(sizeof(sigs) / sizeof(sigs[0])))
 
 /* EFR32FG28B322F1024IM68: pins per port (device header GPIO_Px_COUNT). */
 static const int port_pins[4] = { 15, 6, 12, 16 };
@@ -48,7 +48,7 @@ static int in_list(const int (*l)[2], int n, int port, int pin)
 
 static void test_pins_exist_and_unique(void)
 {
-    for (int i = 0; i < NSIG; i++) {
+    for (int i = 0; i < BOARD_NSIG; i++) {
         const board_sig_t *s = &sigs[i];
         CHECK(s->port >= 0 && s->port < 4);
         CHECK(s->pin >= 0 && s->pin < port_pins[s->port]);
@@ -56,7 +56,7 @@ static void test_pins_exist_and_unique(void)
             printf("  %s uses a reserved pin (debug / LFXO)\n", s->name);
             CHECK(0);
         }
-        for (int j = i + 1; j < NSIG; j++) {
+        for (int j = i + 1; j < BOARD_NSIG; j++) {
             if (sigs[j].port == s->port && sigs[j].pin == s->pin) {
                 printf("  %s and %s share P%c%d\n", s->name, sigs[j].name, 'A' + s->port, s->pin);
                 CHECK(0);
@@ -67,7 +67,7 @@ static void test_pins_exist_and_unique(void)
 
 static void test_wake_rules(void)
 {
-    for (int i = 0; i < NSIG; i++) {
+    for (int i = 0; i < BOARD_NSIG; i++) {
         const board_sig_t *s = &sigs[i];
         if (s->em2_wake && s->port > BOARD_PORT_B) {
             printf("  %s must be on port A/B to wake from EM2\n", s->name);
@@ -117,7 +117,7 @@ static void test_divider_range(void)
 
 int main(void)
 {
-    printf("board pin map tests (%s, %d signals)\n", BOARD_NAME, NSIG);
+    printf("board pin map tests (%s, %d signals)\n", BOARD_NAME, BOARD_NSIG);
     RUN(test_pins_exist_and_unique);
     RUN(test_wake_rules);
     RUN(test_exti_groups);

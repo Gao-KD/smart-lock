@@ -57,6 +57,27 @@ int slp_ccm_decrypt(slp_key_handle_t key, const uint8_t nonce[SLP_NONCE_LEN], co
     return SLP_OK;
 }
 
+int slp_key_session_import(const uint8_t key[16], slp_key_handle_t *out)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&attr, 128);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT | PSA_KEY_USAGE_DECRYPT);
+    psa_set_key_algorithm(&attr, PSA_ALG_AEAD_WITH_AT_LEAST_THIS_LENGTH_TAG(PSA_ALG_CCM, 4));
+    psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_VOLATILE);
+    psa_key_id_t id = 0;
+    if (psa_import_key(&attr, key, 16, &id) != PSA_SUCCESS) {
+        return SLP_ERR_NOSPACE;
+    }
+    *out = (slp_key_handle_t)id;
+    return SLP_OK;
+}
+
+void slp_key_session_destroy(slp_key_handle_t key)
+{
+    (void)psa_destroy_key((psa_key_id_t)key);
+}
+
 int slp_kdf_derive(slp_key_slot_t out_slot, const uint8_t *info, size_t info_len)
 {
     /* K_join / K_wrap = HKDF-SHA256(K_dev, info), kept volatile inside
