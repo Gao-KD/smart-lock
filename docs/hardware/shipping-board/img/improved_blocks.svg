@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" font-family="WenQuanYi Zen Hei, sans-serif">
+<defs><marker id="aok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker><marker id="ainf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d48a00"/></marker><marker id="adnp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#999"/></marker><marker id="anew" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker></defs><rect width="1400" height="900" fill="#fff"/>
+<text x="30" y="42" font-size="26" font-weight="bold">改进版框图（同尺寸改版，蓝色为改动）</text>
+<rect x="30" y="64" width="26" height="18" rx="4" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/><text x="64" y="79" font-size="14">沿用</text><rect x="220" y="64" width="26" height="18" rx="4" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/><text x="254" y="79" font-size="14">改动/新增</text><rect x="410" y="64" width="26" height="18" rx="4" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/><text x="444" y="79" font-size="14">沿用，待确认</text><rect x="600" y="64" width="26" height="18" rx="4" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/><text x="634" y="79" font-size="14">保留空位</text>
+<rect x="30" y="130" width="170" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="115.0" y="155.0" text-anchor="middle" font-size="17" font-weight="bold">J4 电源</text>
+<text x="115.0" y="177.0" text-anchor="middle" font-size="14" font-weight="normal">电池，2P</text>
+<rect x="30" y="230" width="170" height="60" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="115.0" y="255.0" text-anchor="middle" font-size="17" font-weight="bold">J3 USB 5V</text>
+<text x="115.0" y="277.0" text-anchor="middle" font-size="14" font-weight="normal">改 3P 或换间距，防插错</text>
+<rect x="260" y="120" width="170" height="80" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="345.0" y="144.0" text-anchor="middle" font-size="17" font-weight="bold">背靠背 P-MOS</text>
+<text x="345.0" y="166.0" text-anchor="middle" font-size="14" font-weight="normal">防反接 + 防反灌</text>
+<text x="345.0" y="188.0" text-anchor="middle" font-size="14" font-weight="normal">替代 D3</text>
+<rect x="260" y="230" width="170" height="60" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="345.0" y="255.0" text-anchor="middle" font-size="17" font-weight="bold">TVS + 肖特基</text>
+<text x="345.0" y="277.0" text-anchor="middle" font-size="14" font-weight="normal">USB 输入保护</text>
+<rect x="490" y="160" width="170" height="100" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="575.0" y="183.0" text-anchor="middle" font-size="17" font-weight="bold">VBAT</text>
+<text x="575.0" y="205.0" text-anchor="middle" font-size="14" font-weight="normal">≥220µF 低漏电</text>
+<text x="575.0" y="227.0" text-anchor="middle" font-size="14" font-weight="normal">聚合物/陶瓷组</text>
+<text x="575.0" y="249.0" text-anchor="middle" font-size="14" font-weight="normal">16V 足够</text>
+<rect x="720" y="110" width="200" height="70" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="820.0" y="140.0" text-anchor="middle" font-size="17" font-weight="bold">低 Iq 降压 3V3</text>
+<text x="820.0" y="162.0" text-anchor="middle" font-size="14" font-weight="normal">Iq ≤ 5µA，宽输入</text>
+<rect x="980" y="110" width="200" height="70" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="1080.0" y="140.0" text-anchor="middle" font-size="17" font-weight="bold">负载开关 ×2</text>
+<text x="1080.0" y="162.0" text-anchor="middle" font-size="14" font-weight="normal">3V3_NFC / 3V3_FP</text>
+<rect x="720" y="220" width="200" height="70" rx="8" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/>
+<text x="820.0" y="250.0" text-anchor="middle" font-size="17" font-weight="bold">5V 降压（人脸版）</text>
+<text x="820.0" y="272.0" text-anchor="middle" font-size="14" font-weight="normal">保留空位，带 EN</text>
+<rect x="980" y="220" width="200" height="70" rx="8" fill="#f2f2f2" stroke="#999" stroke-width="2" stroke-dasharray="3 4"/>
+<text x="1080.0" y="250.0" text-anchor="middle" font-size="17" font-weight="bold">J11 人脸口</text>
+<text x="1080.0" y="272.0" text-anchor="middle" font-size="14" font-weight="normal">保留</text>
+<rect x="720" y="330" width="200" height="80" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="820.0" y="354.0" text-anchor="middle" font-size="17" font-weight="bold">DRV8837 MOS H 桥</text>
+<text x="820.0" y="376.0" text-anchor="middle" font-size="14" font-weight="normal">+ 0.22Ω 电流采样</text>
+<text x="820.0" y="398.0" text-anchor="middle" font-size="14" font-weight="normal">替代 L9110S</text>
+<rect x="980" y="330" width="200" height="70" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="1080.0" y="360.0" text-anchor="middle" font-size="17" font-weight="bold">J2 电机</text>
+<text x="1080.0" y="382.0" text-anchor="middle" font-size="14" font-weight="normal">堵转靠电流判断</text>
+<rect x="1200" y="110" width="180" height="70" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="1290.0" y="140.0" text-anchor="middle" font-size="17" font-weight="bold">电池电压采样</text>
+<text x="1290.0" y="162.0" text-anchor="middle" font-size="14" font-weight="normal">开关分压，零漏电</text>
+<rect x="490" y="470" width="260" height="120" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="620.0" y="503.0" text-anchor="middle" font-size="17" font-weight="bold">U2 主控 SoC</text>
+<text x="620.0" y="525.0" text-anchor="middle" font-size="14" font-weight="normal">沿用现有 EFR32</text>
+<text x="620.0" y="547.0" text-anchor="middle" font-size="14" font-weight="normal">（或换 FG28 走 433）</text>
+<text x="620.0" y="569.0" text-anchor="middle" font-size="14" font-weight="normal">调试口改 Tag-Connect</text>
+<rect x="820" y="470" width="200" height="60" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="920.0" y="495.0" text-anchor="middle" font-size="17" font-weight="bold">天线 + 匹配</text>
+<text x="920.0" y="517.0" text-anchor="middle" font-size="14" font-weight="normal">按网关空口确定</text>
+<rect x="820" y="560" width="200" height="60" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="920.0" y="585.0" text-anchor="middle" font-size="17" font-weight="bold">功放 + 喇叭</text>
+<text x="920.0" y="607.0" text-anchor="middle" font-size="14" font-weight="normal">关断脚接主控</text>
+<rect x="80" y="450" width="260" height="80" rx="8" fill="#e8f7ee" stroke="#1f9d55" stroke-width="2" stroke-dasharray=""/>
+<text x="210.0" y="485.0" text-anchor="middle" font-size="17" font-weight="bold">J7 指纹</text>
+<text x="210.0" y="507.0" text-anchor="middle" font-size="14" font-weight="normal">TOUCH 脚唤醒，主电源可断</text>
+<rect x="80" y="620" width="260" height="90" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="210.0" y="649.0" text-anchor="middle" font-size="17" font-weight="bold">NFC 读卡</text>
+<text x="210.0" y="671.0" text-anchor="middle" font-size="14" font-weight="normal">LPCD 低功耗寻卡</text>
+<text x="210.0" y="693.0" text-anchor="middle" font-size="14" font-weight="normal">IRQ 唤醒主控</text>
+<rect x="80" y="770" width="260" height="70" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="210.0" y="800.0" text-anchor="middle" font-size="17" font-weight="bold">NFC 线圈</text>
+<text x="210.0" y="822.0" text-anchor="middle" font-size="14" font-weight="normal">背面加铁氧体隔磁片</text>
+<rect x="490" y="680" width="260" height="80" rx="8" fill="#fff6e0" stroke="#d48a00" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="620.0" y="715.0" text-anchor="middle" font-size="17" font-weight="bold">触摸控制器</text>
+<text x="620.0" y="737.0" text-anchor="middle" font-size="14" font-weight="normal">I²C + INT，待机 ≤10µA</text>
+<rect x="820" y="680" width="260" height="80" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="950.0" y="715.0" text-anchor="middle" font-size="17" font-weight="bold">背光 LED</text>
+<text x="950.0" y="737.0" text-anchor="middle" font-size="14" font-weight="normal">低边 MOS 统一开关 + PWM</text>
+<rect x="820" y="790" width="260" height="60" rx="8" fill="#e6f0ff" stroke="#2563eb" stroke-width="2" stroke-dasharray=""/>
+<text x="950.0" y="815.0" text-anchor="middle" font-size="17" font-weight="bold">外露接口 ESD</text>
+<text x="950.0" y="837.0" text-anchor="middle" font-size="14" font-weight="normal">J2/J3/J7/J12 加 TVS</text>
+<path d="M200,160 L260,160" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M200,260 L260,260" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M430,160 L490,190" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M430,260 L490,230" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M660,180 L720,145" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M920,145 L980,145" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M660,220 L720,255" fill="none" stroke="#999" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#adnp)"/>
+<path d="M920,255 L980,255" fill="none" stroke="#999" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#adnp)"/>
+<path d="M660,245 L690,245 L690,370 L720,370" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M920,370 L980,370" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M660,175 L690,175 L690,90 L1290,90 L1290,110" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M920,165 L950,165 L950,440 L620,440 L620,470" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<text x="660" y="434" text-anchor="middle" font-size="13" fill="#2563eb">3V3</text>
+<path d="M750,500 L820,500" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M750,560 L785,560 L785,590 L820,590" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M490,500 L340,490" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<text x="415.0" y="489.0" text-anchor="middle" font-size="13" fill="#333">UART</text>
+<path d="M490,560 L340,650" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<text x="415.0" y="599.0" text-anchor="middle" font-size="13" fill="#2563eb">SPI + IRQ</text>
+<path d="M210,710 L210,770" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<path d="M620,590 L620,680" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="" marker-end="url(#aok)"/>
+<text x="670" y="640" text-anchor="middle" font-size="13" fill="#333">I²C + INT</text>
+<path d="M750,720 L820,720" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<path d="M720,470 L720,455 L780,455 L780,410" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="" marker-end="url(#anew)"/>
+<text x="860" y="432" text-anchor="middle" font-size="13" fill="#2563eb">IN1/IN2 + ISENSE</text>
+</svg>
