@@ -14,10 +14,10 @@ typedef struct {
     int port, pin;
     int em2_wake; /* must wake the chip from EM2: port A/B */
     int em4_wake; /* must sit on an EM4WU pin */
-} sig_t;
+} board_sig_t;
 
 #define S(n, w2, w4) { #n, BOARD_##n##_PORT, BOARD_##n##_PIN, w2, w4 }
-static const sig_t sigs[] = {
+static const board_sig_t sigs[] = {
     S(KEY_INT, 1, 0),    S(NFC_IRQ, 1, 0),   S(SETUP_KEY, 1, 1), S(FP_TOUCH, 1, 0),
     S(DOOR_HALL, 1, 0),  S(VCOM_TX, 0, 0),   S(VCOM_RX, 0, 0),   S(PROX_INT, 1, 0),
     S(MECH_KEY, 1, 0),   S(KEY_SCL, 0, 0),   S(KEY_SDA, 0, 0),   S(BUZZER, 0, 0),
@@ -49,7 +49,7 @@ static int in_list(const int (*l)[2], int n, int port, int pin)
 static void test_pins_exist_and_unique(void)
 {
     for (int i = 0; i < NSIG; i++) {
-        const sig_t *s = &sigs[i];
+        const board_sig_t *s = &sigs[i];
         CHECK(s->port >= 0 && s->port < 4);
         CHECK(s->pin >= 0 && s->pin < port_pins[s->port]);
         if (in_list(reserved, 5, s->port, s->pin)) {
@@ -68,7 +68,7 @@ static void test_pins_exist_and_unique(void)
 static void test_wake_rules(void)
 {
     for (int i = 0; i < NSIG; i++) {
-        const sig_t *s = &sigs[i];
+        const board_sig_t *s = &sigs[i];
         if (s->em2_wake && s->port > BOARD_PORT_B) {
             printf("  %s must be on port A/B to wake from EM2\n", s->name);
             CHECK(0);
