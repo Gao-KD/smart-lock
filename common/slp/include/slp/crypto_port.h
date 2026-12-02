@@ -38,6 +38,12 @@ int slp_ccm_decrypt(slp_key_handle_t key, const uint8_t nonce[SLP_NONCE_LEN],
                     const uint8_t *aad, size_t aad_len,
                     uint8_t *buf, size_t len, size_t mic_len);
 
+/* Short-lived volatile key for one exchange (BLE phone key session, see
+ * slp/ble.h): imported from 16 bytes derived on the lock, used for CCM and
+ * destroyed right after. Returns SLP_OK and a handle, or SLP_ERR_NOSPACE. */
+int slp_key_session_import(const uint8_t key[16], slp_key_handle_t *out);
+void slp_key_session_destroy(slp_key_handle_t key);
+
 /* HKDF-SHA256 derivation of a new key from SLP_KEY_DEV. */
 int slp_kdf_derive(slp_key_slot_t out_slot, const uint8_t *info, size_t info_len);
 

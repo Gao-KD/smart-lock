@@ -412,3 +412,46 @@ func TestBroadcastAndReplay(t *testing.T) {
 		t.Fatal("replayed uplink forwarded")
 	}
 }
+
+// down/gw replaces the lock list: a removed lock is dropped and its queued
+// commands fail back, a new one is connected, a wrong key never authenticates.
+func TestSetLocks(t *testing.T) {
+	a, pub, euis := setup(t, 2, ble.RolePrimary, 30)
+	a.advertise()
+	a.run(10, 20*time.Millisecond)
+	if !a.m.Ready(euis[0]) || !a.m.Ready(euis[1]) {
+		t.Fatal("not connected")
+	}
+	a.locks[euis[1]].ignore = true // stops answering: a command stays queued
+	a.m.HandleBatch(unlockBatch(euis[1:], 700, a.now.Add(time.Hour)))
+
+	extra := simnet.LockEUI(1, 3, 9)
+	a.locks[extra] = newFakeLock(extra)
+	bad := simnet.LockEUI(1, 3, 10)
+	a.locks[bad] = newFakeLock(bad)
+	keys := map[uint64][]byte{
+		euis[0]: simnet.Key(simnet.TagLink, euis[0]),
+		extra:   simnet.Key(simnet.TagLink, extra),
+		bad:     simnet.Key(simnet.TagLink, extra), // not its key
+	}
+	a.m.SetLocks([]LockConf{{EUI: euis[0], Role: ble.RoleBackup}, {EUI: extra, Role: ble.RolePrimary},
+		{EUI: bad, Role: ble.RolePrimary}}, keys, nil, 0)
+	a.run(1, 10*time.Millisecond)
+	if f := pub.acks("failed"); len(f) != 1 || f[0].MsgID != 700 || f[0].Reason != "lock not bound to this gateway" {
+		t.Fatalf("failed acks %+v", f)
+	}
+	if a.m.Ready(euis[1]) {
+		t.Fatal("removed lock still served")
+	}
+	if !a.m.Ready(euis[0]) {
+		t.Fatal("kept lock was dropped")
+	}
+	a.advertise()
+	a.run(10, 20*time.Millisecond)
+	if !a.m.Ready(extra) {
+		t.Fatal("added lock not connected")
+	}
+	if a.m.Ready(bad) {
+		t.Fatal("lock with a wrong key authenticated")
+	}
+}

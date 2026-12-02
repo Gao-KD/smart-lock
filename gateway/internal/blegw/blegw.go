@@ -219,6 +219,56 @@ func New(cfg Config, link Link, pub Publisher) *Manager {
 
 func (m *Manager) nowMs() int64 { return m.cfg.Now().UnixMilli() }
 
+// SetLocks replaces the served locks (down/gw from the platform): new ones
+// are added, a changed role or key is taken over, and a lock no longer
+// listed is disconnected and its queued commands are failed back to the
+// platform. keys holds each lock's (unwrapped) K_link; grpKey and maxConns
+// are kept when empty / 0.
+func (m *Manager) SetLocks(locks []LockConf, keys map[uint64][]byte, grpKey []byte, maxConns int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.cfg.Now()
+	if len(grpKey) == 16 {
+		m.cfg.GrpKey = grpKey
+	}
+	if maxConns > 0 {
+		m.cfg.MaxConns = maxConns
+	}
+	keep := make(map[uint64]bool, len(locks))
+	for _, l := range locks {
+		k := keys[l.EUI]
+		if len(k) != 16 {
+			continue
+		}
+		keep[l.EUI] = true
+		if st := m.locks[l.EUI]; st != nil {
+			st.conf.Role = l.Role
+			st.key = k
+			continue
+		}
+		m.locks[l.EUI] = &lockState{conf: l, key: k, down: now}
+	}
+	for eui, st := range m.locks {
+		if keep[eui] {
+			continue
+		}
+		if st.st != stIdle {
+			_ = m.link.Disconnect(eui)
+		}
+		if m.connecting == eui {
+			m.connecting = 0
+		}
+		if st.inflight != nil {
+			m.fail(st.inflight, "lock not bound to this gateway", now)
+		}
+		for _, c := range st.queue {
+			m.fail(c, "lock not bound to this gateway", now)
+		}
+		delete(m.locks, eui)
+	}
+	m.cfg.Locks = locks
+}
+
 func roleName(r uint8) string {
 	if r == ble.RoleBackup {
 		return "backup"

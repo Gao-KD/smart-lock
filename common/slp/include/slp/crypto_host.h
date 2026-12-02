@@ -15,6 +15,8 @@ extern "C" {
 #endif
 
 #define SLP_HOST_MAX_KEYS 8192u
+/* The last few handles are session slots (slp_key_session_import). */
+#define SLP_HOST_SESSION_KEYS 8u
 
 /* Installs raw key material for a handle (host backend only). */
 int slp_host_key_set(slp_key_handle_t h, const uint8_t key[16]);

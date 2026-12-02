@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log"
 	"net/http"
@@ -73,8 +74,15 @@ func main() {
 
 	opts := mqtt.NewClientOptions().AddBroker(*brokerURL).SetClientID("platform-" + *tenant).
 		SetAutoReconnect(true).SetConnectRetry(true).SetConnectRetryInterval(time.Second).SetOrderMatters(false)
+	// BLE edition: each gateway's lock list + wrapped keys, retained on
+	// down/gw so a gateway gets it whenever it (re)connects.
+	gwCfgs := console.BLEGatewayConfigs(layout, uint64(time.Now().Unix()))
 	opts.SetOnConnectHandler(func(c mqtt.Client) {
 		log.Printf("platform connected to %s", *brokerURL)
+		for id, cfg := range gwCfgs {
+			b, _ := json.Marshal(cfg)
+			c.Publish("sl/v1/"+*tenant+"/"+id+"/down/gw", 1, true, b)
+		}
 		// Production: shared subscription ($share/platform/...) over several
 		// instances, see gateway/internal/topics.PlatformSubscription.
 		c.Subscribe("sl/v1/"+*tenant+"/+/up/#", 1, func(_ mqtt.Client, m mqtt.Message) {

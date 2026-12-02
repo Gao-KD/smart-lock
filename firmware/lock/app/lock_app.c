@@ -498,18 +498,22 @@ slp_result_t lock_app_ble(lock_app_t *a, const uint8_t *token, uint8_t len)
     uint8_t msg[12] = { 'B', 'L', 'E' };
     memcpy(msg + 3, token, 9);
     uint8_t mac[8];
-    uint32_t user = slp_le32(token);
-    if (hal_app_mac(msg, sizeof(msg), mac) != 0 || memcmp(mac, token + 9, 8) != 0) {
+    bool ok = hal_app_mac(msg, sizeof(msg), mac) == 0 && memcmp(mac, token + 9, 8) == 0;
+    return lock_app_ble_open(a, slp_le32(token), slp_le32(token + 4), token[8], ok);
+}
+
+slp_result_t lock_app_ble_open(lock_app_t *a, uint32_t user, uint32_t valid_to, uint8_t flags, bool proof_ok)
+{
+    if (!proof_ok) {
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, 0, SLP_RESULT_DENIED);
     }
-    uint32_t valid_to = slp_le32(token + 4);
     if (hal_unix_time() > valid_to) {
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, user, SLP_RESULT_EXPIRED);
     }
     if (a->core.double_locked) {
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, user, SLP_RESULT_DOUBLE_LOCKED);
     }
-    return grant(a, SLP_CRED_BLE_TOKEN, LOCK_SRC_BLE, NULL, 0, user, token[8] & SLP_CRED_F_ADMIN);
+    return grant(a, SLP_CRED_BLE_TOKEN, LOCK_SRC_BLE, NULL, 0, user, flags & SLP_CRED_F_ADMIN);
 }
 
 /* ---- sensors ---- */

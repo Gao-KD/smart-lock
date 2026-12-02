@@ -71,15 +71,35 @@ static bool send_frame(ble_node_t *n, uint8_t type, bool ack_req, uint8_t seq, c
     return true;
 }
 
-static void send_adv(ble_node_t *n)
+static bool phone_window(const ble_node_t *n, uint32_t now)
 {
-    if (n->link.state != BLE_LS_ADV || n->link.adv_ms == 0) {
+    return n->ops->phone_send && n->phone == BLE_PH_NONE && (int32_t)(n->phone_until - now) > 0;
+}
+
+/* One advertisement serves both audiences: gateways (link manager, filter
+ * accept list) while the link is down, phones (no filter) in the window
+ * after a keypad touch, also while the gateway link is up. */
+static void send_adv(ble_node_t *n, uint32_t now)
+{
+    bool gw = n->link.state == BLE_LS_ADV && n->link.adv_ms != 0;
+    bool ph = phone_window(n, now);
+    n->adv_phone = ph;
+    if (!gw && !ph) {
         n->ops->adv(n->ctx, 0, 0, NULL, 0);
         return;
     }
-    uint8_t flags = ble_link_adv_flags(&n->link);
+    uint8_t flags = gw ? ble_link_adv_flags(&n->link) : (uint8_t)(n->link.low_batt ? SLB_ADV_F_LOW_BATT : 0);
     if (n->alarm_pending) {
         flags |= SLB_ADV_F_ALARM;
+    }
+    uint16_t ms = gw ? n->link.adv_ms : 0;
+    uint8_t allow = gw ? n->link.allow : 0;
+    if (ph) {
+        flags |= SLB_ADV_F_PHONE;
+        allow |= SLB_ALLOW_PHONE;
+        if (ms == 0 || ms > SLB_PHONE_ADV_MS) {
+            ms = SLB_PHONE_ADV_MS;
+        }
     }
     uint32_t ctr;
     uint8_t data[SLB_ADV_LEN];
@@ -87,7 +107,7 @@ static void send_adv(ble_node_t *n)
         return;
     }
     n->adv_flags = flags;
-    n->ops->adv(n->ctx, n->link.adv_ms, n->link.allow, data, sizeof(data));
+    n->ops->adv(n->ctx, ms, allow, data, sizeof(data));
 }
 
 static void send_auth_req(ble_node_t *n)
@@ -172,7 +192,7 @@ static void heartbeat(ble_node_t *n, slp_hb_reason_t why, uint32_t now)
 static void apply(ble_node_t *n, unsigned act, uint32_t now)
 {
     if (act & BLE_ACT_ADV) {
-        send_adv(n);
+        send_adv(n, now);
     }
     if (act & BLE_ACT_SEND_AUTH) {
         send_auth_req(n);
@@ -233,14 +253,112 @@ void ble_node_bind(ble_node_t *n, const ble_gw_t *gws, uint8_t count, uint32_t n
     apply(n, ble_link_bind(&n->link, gws, count, now), now);
 }
 
-void ble_node_on_connect(ble_node_t *n, const uint8_t addr[6], uint32_t now)
+static bool is_gateway(const ble_node_t *n, const uint8_t addr[6])
 {
-    uint8_t ch[SLB_CHALLENGE_LEN];
-    for (unsigned i = 0; i < SLB_CHALLENGE_LEN; i += 4) {
-        uint32_t r = rnd(n) ^ now;
-        memcpy(ch + i, &r, 4);
+    for (uint8_t i = 0; i < n->link.ngw; i++) {
+        if (memcmp(n->link.gw[i].addr, addr, 6) == 0) {
+            return true;
+        }
     }
-    apply(n, ble_link_on_connect(&n->link, addr, now, ch), now);
+    return false;
+}
+
+static void fill_random(ble_node_t *n, uint8_t *out, size_t len, uint32_t now)
+{
+    for (size_t i = 0; i < len; i += 4) {
+        uint32_t r = rnd(n) ^ now;
+        memcpy(out + i, &r, len - i < 4 ? len - i : 4);
+    }
+}
+
+ble_conn_kind_t ble_node_on_connect(ble_node_t *n, const uint8_t addr[6], uint32_t now)
+{
+    if (is_gateway(n, addr)) {
+        uint8_t ch[SLB_CHALLENGE_LEN];
+        fill_random(n, ch, sizeof(ch), now);
+        unsigned act = ble_link_on_connect(&n->link, addr, now, ch);
+        if (act & BLE_ACT_DISCONNECT) {
+            /* role not allowed now: refuse this connection only */
+            apply(n, act & ~BLE_ACT_DISCONNECT, now);
+            return BLE_CONN_REJECT;
+        }
+        apply(n, act | BLE_ACT_ADV, now); /* gateway part of the advertisement stops */
+        return BLE_CONN_GATEWAY;
+    }
+    if (phone_window(n, now)) {
+        n->phone = BLE_PH_CHALLENGED;
+        n->phone_deadline = now + SLB_PHONE_TIMEOUT_MS;
+        fill_random(n, n->phone_nonce, SLB_PH_NONCE_LEN, now);
+        uint8_t c[SLB_PH_CHALLENGE_LEN];
+        c[0] = SLB_PH_CHALLENGE;
+        c[1] = SLB_PH_VERSION;
+        for (int i = 0; i < 8; i++) {
+            c[2 + i] = (uint8_t)(n->eui >> (8 * i));
+        }
+        memcpy(c + 10, n->phone_nonce, SLB_PH_NONCE_LEN);
+        n->ops->phone_send(n->ctx, c, sizeof(c));
+        send_adv(n, now); /* one phone at a time: stop the phone advertisement */
+        return BLE_CONN_PHONE;
+    }
+    n->link.rejected++;
+    return BLE_CONN_REJECT;
+}
+
+void ble_node_phone_wake(ble_node_t *n, uint32_t now)
+{
+    if (!n->ops->phone_send) {
+        return;
+    }
+    n->phone_until = now + SLB_PHONE_WINDOW_MS;
+    if (n->phone == BLE_PH_NONE) {
+        send_adv(n, now);
+    }
+}
+
+static bool same8(const uint8_t *a, const uint8_t *b)
+{
+    uint8_t d = 0;
+    for (int i = 0; i < 8; i++) {
+        d |= (uint8_t)(a[i] ^ b[i]);
+    }
+    return d == 0;
+}
+
+void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t now)
+{
+    if (n->phone != BLE_PH_CHALLENGED || len != SLB_PH_OPEN_LEN || d[0] != SLB_PH_OPEN) {
+        return;
+    }
+    n->phone = BLE_PH_DONE; /* one attempt per connection */
+    n->phone_deadline = now + SLB_PHONE_LINGER_MS;
+    const uint8_t *pub = d + 1, *nonce_p = d + 1 + SLB_PH_PUB_LEN, *proof = nonce_p + SLB_PH_NONCE_LEN;
+    uint8_t raw[16], mac[8];
+    slp_key_handle_t kh = 0;
+    bool have = slb_phone_key(n->k_app, n->eui, pub, raw) == SLP_OK && slp_key_session_import(raw, &kh) == SLP_OK;
+    memset(raw, 0, sizeof(raw));
+    bool ok = have && slb_phone_proof(kh, n->eui, pub, n->phone_nonce, nonce_p, mac) == SLP_OK && same8(mac, proof);
+    slp_result_t res = lock_app_ble_open(n->app, slp_le32(pub), slp_le32(pub + 4), pub[8], ok);
+    if (res == SLP_RESULT_OK) {
+        n->phone_opens++;
+    } else {
+        n->phone_denied++;
+    }
+    uint8_t r[SLB_PH_RESULT_LEN] = { SLB_PH_RESULT, (uint8_t)res };
+    if (have) {
+        if (slb_phone_result_mac(kh, n->eui, (uint8_t)res, n->phone_nonce, nonce_p, mac) == SLP_OK) {
+            memcpy(r + 2, mac, 4);
+        }
+        slp_key_session_destroy(kh);
+    }
+    n->ops->phone_send(n->ctx, r, sizeof(r));
+    nlog(n, ok ? "phone key checked" : "phone key: wrong proof");
+    flush_events(n, now);
+}
+
+void ble_node_on_phone_disconnect(ble_node_t *n, uint32_t now)
+{
+    n->phone = BLE_PH_NONE;
+    send_adv(n, now);
 }
 
 void ble_node_on_disconnect(ble_node_t *n, uint32_t now)
@@ -402,7 +520,16 @@ void ble_node_tick(ble_node_t *n, uint32_t now)
             act |= BLE_ACT_ADV;
         }
     }
+    if (n->adv_phone && !phone_window(n, now)) {
+        act |= BLE_ACT_ADV; /* phone window over */
+    }
     apply(n, act, now);
+    if (n->phone != BLE_PH_NONE && (int32_t)(now - n->phone_deadline) >= 0) {
+        if (n->phone == BLE_PH_CHALLENGED) {
+            n->phone_timeouts++;
+        }
+        n->ops->phone_disconnect(n->ctx); /* reported back via ble_node_on_phone_disconnect */
+    }
     if (ble_node_ready(n)) {
         if ((int32_t)(now - n->hb_due_ms) >= 0) {
             heartbeat(n, SLP_HB_PERIODIC, now);
@@ -417,6 +544,12 @@ void ble_node_tick(ble_node_t *n, uint32_t now)
 uint32_t ble_node_next_wakeup(const ble_node_t *n, uint32_t now)
 {
     uint32_t t = ble_link_next_deadline(&n->link, now);
+    if (n->phone != BLE_PH_NONE && (int32_t)(n->phone_deadline - t) < 0) {
+        t = n->phone_deadline;
+    }
+    if (n->adv_phone && (int32_t)(n->phone_until - t) < 0) {
+        t = n->phone_until;
+    }
     if (ble_node_ready(n)) {
         if ((int32_t)(n->hb_due_ms - t) < 0) {
             t = n->hb_due_ms;

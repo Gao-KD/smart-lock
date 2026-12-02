@@ -174,6 +174,17 @@ static void f_bind(void *c, const ble_gw_t *g, uint8_t n) { (void)c; memcpy(fk.b
 static const ble_node_ops_t ops = { .send = f_send, .adv = f_adv, .disconnect = f_disc,
                                     .conn_params = f_params, .persist_binding = f_bind };
 
+/* phone side */
+static uint8_t ph_rx[64];
+static size_t ph_rx_len;
+static int ph_drops;
+static void f_ph_send(void *c, const uint8_t *d, size_t n) { (void)c; memcpy(ph_rx, d, n); ph_rx_len = n; }
+static void f_ph_disc(void *c) { (void)c; ph_drops++; }
+static const ble_node_ops_t ops_phone = { .send = f_send, .adv = f_adv, .disconnect = f_disc,
+                                          .conn_params = f_params, .persist_binding = f_bind,
+                                          .phone_send = f_ph_send, .phone_disconnect = f_ph_disc };
+static const ble_node_ops_t *cur_ops = &ops;
+
 /* Gateway side: decode the lock's frame number i. */
 static int gw_open(int i, slp_frame_t *f, uint8_t *buf)
 {
@@ -251,7 +262,7 @@ static void node_setup(void)
     slp_host_key_set(HAL_HOST_APP_KEY, ka);
     memset(&fk, 0, sizeof(fk));
     lock_app_init(&app);
-    ble_node_init(&node, &ops, NULL, LOCK_EUI, &app, K_LINK, K_APP, 42, 0);
+    ble_node_init(&node, cur_ops, NULL, LOCK_EUI, &app, K_LINK, K_APP, 42, 0);
     ble_node_set_group_keys(&node, 0, K_GRP_LINK, K_GRP_APP);
     ble_gw_t g[2] = { { GW1_EUI, { 1, 1, 1, 1, 1, 0xC1 }, SLB_ROLE_PRIMARY },
                       { GW2_EUI, { 2, 2, 2, 2, 2, 0xC2 }, SLB_ROLE_BACKUP } };
@@ -433,6 +444,183 @@ static void test_node_auth_failures(void)
 }
 
 /* Cross-language vector: common/slpgo/ble must build the same bytes. */
+/* The phone: holds pub + K_ph from the platform (here derived with K_APP,
+ * as the platform does), answers the lock's CHALLENGE. */
+static size_t phone_open(const uint8_t pub[9], const uint8_t *challenge, bool wrong, uint8_t out[SLB_PH_OPEN_LEN],
+                         uint8_t nonce_p[8])
+{
+    uint8_t raw[16], proof[8];
+    slp_key_handle_t kh;
+    CHECK_EQ(slb_phone_key(K_APP, LOCK_EUI, pub, raw), SLP_OK);
+    CHECK_EQ(slp_key_session_import(raw, &kh), SLP_OK);
+    for (int i = 0; i < 8; i++) nonce_p[i] = (uint8_t)(0xA0 + i);
+    CHECK_EQ(slb_phone_proof(kh, LOCK_EUI, pub, challenge + 10, nonce_p, proof), SLP_OK);
+    slp_key_session_destroy(kh);
+    if (wrong) proof[0] ^= 1;
+    out[0] = SLB_PH_OPEN;
+    memcpy(out + 1, pub, 9);
+    memcpy(out + 10, nonce_p, 8);
+    memcpy(out + 18, proof, 8);
+    return SLB_PH_OPEN_LEN;
+}
+
+static void make_pub(uint8_t pub[9], uint32_t user, uint32_t valid_to, uint8_t flags)
+{
+    for (int i = 0; i < 4; i++) {
+        pub[i] = (uint8_t)(user >> (8 * i));
+        pub[4 + i] = (uint8_t)(valid_to >> (8 * i));
+    }
+    pub[8] = flags;
+}
+
+static const uint8_t PHONE_ADDR[6] = { 9, 8, 7, 6, 5, 0x44 };
+
+static void test_node_phone_key(void)
+{
+    cur_ops = &ops_phone;
+    node_setup();
+    ph_drops = 0;
+    connect_and_auth((const uint8_t[6]){ 1, 1, 1, 1, 1, 0xC1 }, 10);
+    CHECK(ble_node_ready(&node));
+    CHECK_EQ(fk.adv_ms, 0); /* connected, nobody touched the keypad: silent */
+
+    /* a phone without a keypad touch is refused (and the gateway link stays) */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 100), BLE_CONN_REJECT);
+    CHECK_EQ(fk.disconnects, 0);
+
+    /* keypad touch: phone-connectable advertisement next to the gateway link */
+    ble_node_phone_wake(&node, 1000);
+    CHECK_EQ(fk.adv_ms, SLB_PHONE_ADV_MS);
+    CHECK(fk.adv_allow & SLB_ALLOW_PHONE);
+    slb_adv_t a;
+    CHECK_EQ(slb_adv_parse(fk.adv, SLB_ADV_LEN, &a), SLP_OK);
+    CHECK(a.flags & SLB_ADV_F_PHONE);
+    CHECK(!(a.flags & SLB_ADV_F_ANY));
+
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 1100), BLE_CONN_PHONE);
+    CHECK_EQ(fk.adv_ms, 0); /* one phone at a time */
+    CHECK_EQ(ph_rx_len, SLB_PH_CHALLENGE_LEN);
+    CHECK_EQ(ph_rx[0], SLB_PH_CHALLENGE);
+    CHECK_EQ(ph_rx[9], 0x5A); /* eui, LE */
+    uint8_t ch[SLB_PH_CHALLENGE_LEN];
+    memcpy(ch, ph_rx, sizeof(ch));
+
+    uint8_t pub[9], open[SLB_PH_OPEN_LEN], np[8];
+    make_pub(pub, 9001, 0x665E1000u + 3600, 0);
+    phone_open(pub, ch, false, open, np);
+    fk.nframes = 0;
+    ble_node_on_phone_rx(&node, open, sizeof(open), 1200);
+    CHECK_EQ(ph_rx_len, SLB_PH_RESULT_LEN);
+    CHECK_EQ(ph_rx[0], SLB_PH_RESULT);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+    CHECK_EQ(app.core.state, LOCK_ST_UNLOCKED);
+    CHECK_EQ(node.phone_opens, 1u);
+    CHECK(ble_node_ready(&node)); /* the gateway link never noticed */
+    CHECK(fk.nframes >= 1);       /* access record already on its way up */
+    /* the phone can trust the RESULT */
+    {
+        uint8_t raw[16], mac[8];
+        slp_key_handle_t kh;
+        slb_phone_key(K_APP, LOCK_EUI, pub, raw);
+        slp_key_session_import(raw, &kh);
+        slb_phone_result_mac(kh, LOCK_EUI, SLP_RESULT_OK, ch + 10, np, mac);
+        slp_key_session_destroy(kh);
+        CHECK(memcmp(mac, ph_rx + 2, 4) == 0);
+    }
+    /* a second OPEN on the same connection is ignored; the lock drops the phone */
+    ph_rx_len = 0;
+    ble_node_on_phone_rx(&node, open, sizeof(open), 1300);
+    CHECK_EQ(ph_rx_len, 0u);
+    ble_node_tick(&node, 1200 + SLB_PHONE_LINGER_MS);
+    CHECK_EQ(ph_drops, 1);
+    ble_node_on_phone_disconnect(&node, 2300);
+    CHECK_EQ(fk.adv_ms, SLB_PHONE_ADV_MS); /* window still open */
+
+    /* replay of the sniffed OPEN on a new connection: new nonce, refused */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 3000), BLE_CONN_PHONE);
+    ble_node_on_phone_rx(&node, open, sizeof(open), 3100);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_DENIED);
+    CHECK_EQ(node.phone_denied, 1u);
+    ble_node_on_phone_disconnect(&node, 3200);
+
+    /* wrong key */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 4000), BLE_CONN_PHONE);
+    memcpy(ch, ph_rx, sizeof(ch));
+    phone_open(pub, ch, true, open, np);
+    ble_node_on_phone_rx(&node, open, sizeof(open), 4100);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_DENIED);
+    ble_node_on_phone_disconnect(&node, 4200);
+
+    /* expired token, right key */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 5000), BLE_CONN_PHONE);
+    memcpy(ch, ph_rx, sizeof(ch));
+    make_pub(pub, 9001, 0x665E1000u - 1, 0);
+    phone_open(pub, ch, false, open, np);
+    ble_node_on_phone_rx(&node, open, sizeof(open), 5100);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_EXPIRED);
+    ble_node_on_phone_disconnect(&node, 5200);
+
+    /* a phone that connects and says nothing is dropped after the timeout */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 6000), BLE_CONN_PHONE);
+    ph_drops = 0;
+    ble_node_tick(&node, 6000 + SLB_PHONE_TIMEOUT_MS);
+    CHECK_EQ(ph_drops, 1);
+    CHECK_EQ(node.phone_timeouts, 1u);
+    ble_node_on_phone_disconnect(&node, 6000 + SLB_PHONE_TIMEOUT_MS);
+
+    /* the window closes 30 s after the touch */
+    ble_node_tick(&node, 1000 + SLB_PHONE_WINDOW_MS);
+    CHECK_EQ(fk.adv_ms, 0);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 1000 + SLB_PHONE_WINDOW_MS + 1), BLE_CONN_REJECT);
+    CHECK(ble_node_ready(&node));
+    cur_ops = &ops;
+}
+
+/* Without a gateway (link down) the phone still opens, and both share one
+ * advertisement. */
+static void test_node_phone_offline(void)
+{
+    cur_ops = &ops_phone;
+    node_setup();
+    hal_host.unix_time = 0x665E1000u;
+    CHECK_EQ(node.link.state, BLE_LS_ADV);
+    ble_node_phone_wake(&node, 100);
+    CHECK_EQ(fk.adv_ms, SLB_ADV_FAST_MS); /* gateway tier is faster: kept */
+    CHECK_EQ(fk.adv_allow, SLB_ROLE_PRIMARY | SLB_ALLOW_PHONE);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 200), BLE_CONN_PHONE);
+    CHECK_EQ(fk.adv_allow, SLB_ROLE_PRIMARY); /* gateways still welcome */
+    uint8_t ch[SLB_PH_CHALLENGE_LEN], pub[9], open[SLB_PH_OPEN_LEN], np[8];
+    memcpy(ch, ph_rx, sizeof(ch));
+    make_pub(pub, 77, 0x665E1000u + 60, SLP_CRED_F_ADMIN);
+    phone_open(pub, ch, false, open, np);
+    ble_node_on_phone_rx(&node, open, sizeof(open), 300);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+    CHECK_EQ(app.core.state, LOCK_ST_UNLOCKED);
+    CHECK(app.evq_count > 0); /* the record waits for the gateway */
+    cur_ops = &ops;
+}
+
+/* Shared with common/slpgo/ble/phone_test.go. */
+static void test_phone_vector(void)
+{
+    static const uint8_t k[] = "0123456789abcdef";
+    slp_host_key_set(K_LINK, k);
+    uint8_t pub[9], raw[16], proof[8];
+    make_pub(pub, 9001, 1800003600u, 0x01);
+    const uint8_t nl[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    const uint8_t np[8] = { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7 };
+    static const uint8_t want_k[16] = { 0x6a, 0xfb, 0xac, 0x04, 0xa9, 0x7c, 0x2b, 0xa1,
+                                        0x1f, 0xe5, 0x8f, 0x66, 0xb6, 0xfc, 0x8f, 0x32 };
+    static const uint8_t want_p[8] = { 0x2a, 0xf5, 0xe2, 0xe0, 0x19, 0x51, 0x60, 0x4e };
+    CHECK_EQ(slb_phone_key(K_LINK, 0x5A00000000010203ull, pub, raw), SLP_OK);
+    CHECK(memcmp(raw, want_k, 16) == 0);
+    slp_key_handle_t kh;
+    CHECK_EQ(slp_key_session_import(raw, &kh), SLP_OK);
+    CHECK_EQ(slb_phone_proof(kh, 0x5A00000000010203ull, pub, nl, np, proof), SLP_OK);
+    slp_key_session_destroy(kh);
+    CHECK(memcmp(proof, want_p, 8) == 0);
+}
+
 static void test_adv_vector(void)
 {
     static const uint8_t key[] = "0123456789abcdef";
@@ -462,6 +650,9 @@ int main(void)
     RUN(test_node_offline_card_and_reconnect);
     RUN(test_node_group_and_rebind);
     RUN(test_node_auth_failures);
+    RUN(test_node_phone_key);
+    RUN(test_node_phone_offline);
+    RUN(test_phone_vector);
     RUN(test_adv_vector);
     UNIT_DONE();
 }

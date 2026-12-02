@@ -29,7 +29,7 @@ echo "==> 编译门锁固件(主机版)与 blesim"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build -j >/dev/null
 echo "==> 编译蓝牙网关与平台"
-mkdir -p .blesim/bin .blesim/logs
+mkdir -p .blesim/bin .blesim/logs .blesim/state
 (cd gateway && go build -o ../.blesim/bin/blegw ./cmd/blegw)
 (cd platform && go build -o ../.blesim/bin/platform ./cmd/platform)
 
@@ -56,7 +56,8 @@ sleep 1
 for i in $(seq 1 "$GATEWAYS"); do
   .blesim/bin/blegw -building "$BUILDING" -index "$i" -floors "$FLOORS" -rooms "$ROOMS" \
     -locks-per-gw "$LOCKS_PER_GW" -mqtt "tcp://127.0.0.1:$MQTT_PORT" \
-    -ble "127.0.0.1:$(( BLE_PORT + i - 1 ))" > ".blesim/logs/blegw-$i.log" 2>&1 &
+    -ble "127.0.0.1:$(( BLE_PORT + i - 1 ))" -outbox ".blesim/state/blegw-$i.outbox" -config ".blesim/state/blegw-$i.config.json" \
+    > ".blesim/logs/blegw-$i.log" 2>&1 &
   pids+=($!)
 done
 

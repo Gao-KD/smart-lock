@@ -113,6 +113,10 @@ slp_result_t lock_app_keypad(lock_app_t *a, const uint8_t *digits, uint8_t len);
 /* Phone at the door over BLE presenting a platform-issued token (works with
  * no gateway at all). */
 slp_result_t lock_app_ble(lock_app_t *a, const uint8_t *token, uint8_t len);
+/* Same decision once the BLE layer has checked the phone's proof itself
+ * (BLE edition challenge-response, slp/ble.h): proof_ok false records a
+ * denied attempt. */
+slp_result_t lock_app_ble_open(lock_app_t *a, uint32_t user, uint32_t valid_to, uint8_t flags, bool proof_ok);
 void lock_app_door(lock_app_t *a, bool open);
 void lock_app_double_lock(lock_app_t *a, bool on);
 /* The radio's fake-wake-up guard reduced the sniff rate (battery drain attack). */
