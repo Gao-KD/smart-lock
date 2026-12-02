@@ -79,7 +79,11 @@ typedef enum {
     SLP_TLV_CFG_WRONG_LIMIT  = 0x43, /* u8, failed attempts before keypad/reader lockout */
     SLP_TLV_CFG_LOCKOUT_S    = 0x44, /* u16, lockout duration */
     SLP_TLV_CFG_HEARTBEAT_S  = 0x45, /* u16 */
-    SLP_TLV_CFG_DOOR_ALARM_S = 0x46  /* u16, door-left-open alarm, 0 = off */
+    SLP_TLV_CFG_DOOR_ALARM_S = 0x46, /* u16, door-left-open alarm, 0 = off */
+    /* BLE edition (docs/ble/protocol.md): one entry per bound gateway,
+     * gateway EUI u64 | BLE address 6 bytes (LE) | role u8 (SLB_ROLE_*).
+     * A CONFIG carrying one or more of these replaces the lock's binding. */
+    SLP_TLV_CFG_BLE_GW       = 0x50
 } slp_tlv_type_t;
 
 typedef enum {

@@ -1,0 +1,467 @@
+/*
+ * BLE edition: link manager state machine and lock node, driven by a fake
+ * BLE stack and a fake gateway built from the same protocol library.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "ble_link.h"
+#include "ble_node.h"
+#include "hal_host.h"
+#include "lock_app.h"
+#include "slp/app.h"
+#include "slp/ble.h"
+#include "slp/crypto_host.h"
+#include "slp/frame.h"
+#include "slp/secure.h"
+#include "unit.h"
+
+#define K_LINK     1u
+#define K_APP      2u
+#define K_GRP_LINK 3u
+#define K_GRP_APP  4u
+#define LOCK_EUI   0x5A00000000010101ull
+#define GW1_EUI    0x6A00000000000101ull
+#define GW2_EUI    0x6A00000000000102ull
+
+static const uint8_t ADDR1[6] = { 1, 1, 1, 1, 1, 0xC1 };
+static const uint8_t ADDR2[6] = { 2, 2, 2, 2, 2, 0xC2 };
+static const uint8_t ADDRX[6] = { 9, 9, 9, 9, 9, 0xC9 };
+
+/* ---------- link state machine ---------- */
+
+static void bind2(ble_link_t *l, uint32_t now)
+{
+    ble_gw_t g[2] = { { GW1_EUI, { 1, 1, 1, 1, 1, 0xC1 }, SLB_ROLE_PRIMARY },
+                      { GW2_EUI, { 2, 2, 2, 2, 2, 0xC2 }, SLB_ROLE_BACKUP } };
+    ble_link_bind(l, g, 2, now);
+}
+
+static void test_link_adv_tiers(void)
+{
+    ble_link_t l;
+    uint8_t ch[8] = { 0 };
+    ble_link_init(&l);
+    CHECK_EQ(l.state, BLE_LS_UNBOUND);
+    bind2(&l, 1000);
+    CHECK_EQ(l.state, BLE_LS_ADV);
+    CHECK_EQ(l.adv_ms, SLB_ADV_FAST_MS);
+    CHECK_EQ(l.allow, SLB_ROLE_PRIMARY); /* boot: primary head start */
+    CHECK(ble_link_tick(&l, 1000 + SLB_RETURN_WINDOW_MS, true) & BLE_ACT_ADV);
+    CHECK_EQ(l.allow, SLB_ROLE_PRIMARY | SLB_ROLE_BACKUP);
+    CHECK(ble_link_tick(&l, 1000 + SLB_ADV_FAST_FOR_MS, true) & BLE_ACT_ADV);
+    CHECK_EQ(l.adv_ms, SLB_ADV_MID_MS);
+    CHECK(ble_link_tick(&l, 1000 + SLB_ADV_MID_UNTIL_MS, true) & BLE_ACT_ADV);
+    CHECK_EQ(l.adv_ms, SLB_ADV_SLOW_MS);
+    CHECK_EQ(ble_link_tick(&l, 1000 + SLB_ADV_MID_UNTIL_MS + 5, true), 0u);
+
+    /* a stranger is refused, the primary is let in */
+    CHECK(ble_link_on_connect(&l, ADDRX, 400000, ch) & BLE_ACT_DISCONNECT);
+    CHECK_EQ(l.rejected, 1u);
+    unsigned a = ble_link_on_connect(&l, ADDR1, 400000, ch);
+    CHECK(a & BLE_ACT_SEND_AUTH);
+    CHECK_EQ(l.state, BLE_LS_CONNECTED);
+    a = ble_link_on_auth_ok(&l, 400010);
+    CHECK(a & BLE_ACT_READY);
+    CHECK(a & BLE_ACT_CONN_PARAMS);
+    CHECK(!(a & BLE_ACT_RECONNECTED)); /* first time after boot */
+    CHECK_EQ(l.conn_interval_ms, SLB_CONN_INTERVAL_MS);
+    CHECK_EQ(l.conn_latency, SLB_CONN_LATENCY);
+    CHECK_EQ(l.supervision_ms, SLB_SUPERVISION_MS);
+}
+
+static void test_link_primary_window_and_backup(void)
+{
+    ble_link_t l;
+    uint8_t ch[8] = { 0 };
+    ble_link_init(&l);
+    bind2(&l, 0);
+    ble_link_on_connect(&l, ADDR1, 10, ch);
+    ble_link_on_auth_ok(&l, 20);
+
+    /* primary drops: during the window only the primary may come back */
+    CHECK(ble_link_on_disconnect(&l, 5000) & BLE_ACT_ADV);
+    CHECK_EQ(l.allow, SLB_ROLE_PRIMARY);
+    CHECK(!(ble_link_adv_flags(&l) & SLB_ADV_F_ANY));
+    CHECK(ble_link_on_connect(&l, ADDR2, 6000, ch) & BLE_ACT_DISCONNECT);
+    CHECK_EQ(l.state, BLE_LS_ADV);
+
+    /* after the window the advertisement says "any" and the backup takes over */
+    CHECK(ble_link_tick(&l, 5000 + SLB_PRIMARY_WINDOW_MS, true) & BLE_ACT_ADV);
+    CHECK(ble_link_adv_flags(&l) & SLB_ADV_F_ANY);
+    CHECK(ble_link_on_connect(&l, ADDR2, 70000, ch) & BLE_ACT_SEND_AUTH);
+    unsigned a = ble_link_on_auth_ok(&l, 70010);
+    CHECK(a & BLE_ACT_RECONNECTED);
+    CHECK_EQ(l.backup_takeovers, 1u);
+    CHECK_EQ(ble_link_peer(&l)->eui, GW2_EUI);
+
+    /* busy: no return; idle after 30 min on the backup: return to primary */
+    CHECK_EQ(ble_link_tick(&l, 70010 + SLB_BACKUP_RETURN_MS, false), 0u);
+    CHECK(ble_link_tick(&l, 70010 + SLB_BACKUP_RETURN_MS, true) & BLE_ACT_DISCONNECT);
+    ble_link_on_disconnect(&l, 70010 + SLB_BACKUP_RETURN_MS);
+    CHECK(ble_link_adv_flags(&l) & SLB_ADV_F_RETURN);
+    CHECK_EQ(l.allow, SLB_ROLE_PRIMARY);
+    uint32_t t = 70010 + SLB_BACKUP_RETURN_MS + SLB_RETURN_WINDOW_MS;
+    ble_link_tick(&l, t, true); /* primary did not come: backup allowed again quickly */
+    CHECK_EQ(l.allow, SLB_ROLE_PRIMARY | SLB_ROLE_BACKUP);
+}
+
+static void test_link_auth_timeout_and_low_batt(void)
+{
+    ble_link_t l;
+    uint8_t ch[8] = { 0 };
+    ble_link_init(&l);
+    bind2(&l, 0);
+    ble_link_on_connect(&l, ADDR1, 100, ch);
+    CHECK_EQ(ble_link_tick(&l, 100 + SLB_AUTH_TIMEOUT_MS - 1, true), 0u);
+    CHECK(ble_link_tick(&l, 100 + SLB_AUTH_TIMEOUT_MS, true) & BLE_ACT_DISCONNECT);
+    CHECK_EQ(l.auth_fail, 1u);
+    ble_link_on_disconnect(&l, 2200);
+    CHECK_EQ(l.state, BLE_LS_ADV);
+    CHECK(!l.lost); /* never got ready: no RECONNECT heartbeat owed */
+
+    ble_link_on_connect(&l, ADDR1, 3000, ch);
+    ble_link_on_auth_ok(&l, 3010);
+    CHECK(ble_link_set_low_battery(&l, true, 4000) & BLE_ACT_CONN_PARAMS);
+    CHECK_EQ(l.conn_latency, SLB_CONN_LATENCY_LOW);
+    CHECK_EQ(l.supervision_ms, SLB_SUPERVISION_LOW_MS);
+    /* supervision must exceed 2 x (1 + latency) x interval */
+    CHECK(l.supervision_ms > 2u * (1u + l.conn_latency) * l.conn_interval_ms);
+}
+
+/* ---------- node with a fake stack and a fake gateway ---------- */
+
+typedef struct {
+    uint8_t  frames[32][SLP_MAX_FRAME_LEN];
+    size_t   lens[32];
+    int      nframes;
+    uint16_t adv_ms;
+    uint8_t  adv_allow;
+    uint8_t  adv[SLB_ADV_LEN];
+    int      adv_calls;
+    int      disconnects;
+    uint16_t latency;
+    ble_gw_t bound[2];
+    uint8_t  nbound;
+} fake_t;
+
+static fake_t fk;
+static ble_node_t node;
+static lock_app_t app;
+static uint32_t gw_fc = 100;
+static uint32_t gw_seq;
+
+static void f_send(void *c, const uint8_t *f, size_t n)
+{
+    (void)c;
+    if (fk.nframes < 32) {
+        memcpy(fk.frames[fk.nframes], f, n);
+        fk.lens[fk.nframes++] = n;
+    }
+}
+static void f_adv(void *c, uint16_t ms, uint8_t allow, const uint8_t *d, size_t n)
+{
+    (void)c;
+    fk.adv_ms = ms;
+    fk.adv_allow = allow;
+    fk.adv_calls++;
+    if (d && n == SLB_ADV_LEN) memcpy(fk.adv, d, n);
+}
+static void f_disc(void *c) { (void)c; fk.disconnects++; }
+static void f_params(void *c, uint16_t i, uint16_t lat, uint16_t to) { (void)c; (void)i; (void)to; fk.latency = lat; }
+static void f_bind(void *c, const ble_gw_t *g, uint8_t n) { (void)c; memcpy(fk.bound, g, n * sizeof(*g)); fk.nbound = n; }
+
+static const ble_node_ops_t ops = { .send = f_send, .adv = f_adv, .disconnect = f_disc,
+                                    .conn_params = f_params, .persist_binding = f_bind };
+
+/* Gateway side: decode the lock's frame number i. */
+static int gw_open(int i, slp_frame_t *f, uint8_t *buf)
+{
+    memcpy(buf, fk.frames[i], fk.lens[i]);
+    if (slp_frame_decode(buf, fk.lens[i], f) != SLP_OK) return -1;
+    return slp_frame_open_secure(K_LINK, LOCK_EUI, buf, f);
+}
+
+static void gw_send(uint8_t type, bool ack, uint8_t seq, uint16_t dst_mode, uint16_t dst, slp_key_handle_t k,
+                    const uint8_t *pl, size_t plen, uint32_t now)
+{
+    slp_frame_t f = { .type = type, .security = true, .ack_request = ack, .seq = seq, .pan_id = SLB_PAN,
+                      .dst_mode = (uint8_t)dst_mode, .dst = dst, .src_mode = SLP_ADDR_NONE,
+                      .frame_counter = ++gw_fc, .key_id = SLP_KEY_LINK, .payload = pl, .payload_len = plen };
+    uint8_t buf[SLP_MAX_FRAME_LEN];
+    size_t n;
+    CHECK_EQ(slp_frame_encode_secure(k, GW1_EUI, &f, buf, sizeof(buf), &n), SLP_OK);
+    ble_node_on_rx(&node, buf, n, now);
+}
+
+static void gw_ack(uint8_t seq, uint32_t now)
+{
+    uint8_t pl[4] = { 0x00, 0x10, 0x5E, 0x66 };
+    gw_send(SLP_FT_ACK, false, seq, SLP_ADDR_NONE, 0, K_LINK, pl, 4, now);
+}
+
+/* The lock's uplink i, decrypted end to end. Returns the app cmd. */
+static uint8_t uplink_cmd(int i, uint8_t *seq_out, slp_app_hdr_t *hdr, uint8_t *msg, size_t *mlen)
+{
+    uint8_t buf[SLP_MAX_FRAME_LEN];
+    slp_frame_t f;
+    if (gw_open(i, &f, buf) != SLP_OK || f.type != SLP_FT_DATA) return 0;
+    if (seq_out) *seq_out = f.seq;
+    uint8_t m[SLP_MAX_FRAME_LEN];
+    memcpy(m, f.payload, f.payload_len);
+    uint32_t upseq;
+    size_t plain;
+    if (slp_app_open_up(K_APP, LOCK_EUI, m, f.payload_len, &upseq, &plain) != SLP_OK) return 0;
+    slp_app_reader_t r;
+    slp_app_hdr_t h;
+    slp_app_parse(&r, m + 4, plain, &h);
+    if (hdr) *hdr = h;
+    if (msg) { memcpy(msg, m + 4, plain); *mlen = plain; }
+    return h.cmd;
+}
+
+static void connect_and_auth(const uint8_t addr[6], uint32_t now)
+{
+    fk.nframes = 0;
+    ble_node_on_connect(&node, addr, now);
+    CHECK_EQ(fk.nframes, 1);
+    uint8_t buf[SLP_MAX_FRAME_LEN];
+    slp_frame_t f;
+    CHECK_EQ(gw_open(0, &f, buf), SLP_OK);
+    CHECK_EQ(f.type, SLP_FT_MAC_CMD);
+    CHECK_EQ(f.payload[0], SLB_MAC_AUTH_REQ);
+    CHECK_EQ(f.payload_len, SLB_AUTH_REQ_LEN);
+    uint8_t rsp[SLB_AUTH_RSP_LEN] = { SLB_MAC_AUTH_RSP };
+    memcpy(rsp + 1, f.payload + 1, 8);
+    rsp[9] = 0x00; rsp[10] = 0x10; rsp[11] = 0x5E; rsp[12] = 0x66; /* unix 0x665E1000 */
+    rsp[13] = SLB_ROLE_PRIMARY;
+    fk.nframes = 0;
+    gw_send(SLP_FT_MAC_CMD, false, ++gw_seq, SLP_ADDR_NONE, 0, K_LINK, rsp, sizeof(rsp), now + 5);
+}
+
+static void node_setup(void)
+{
+    static const uint8_t kl[16] = "link-key-0123456", ka[16] = "app--key-0123456";
+    static const uint8_t kgl[16] = "grp-link-0123456", kga[16] = "grp-app--0123456";
+    hal_host_reset();
+    slp_host_key_set(K_LINK, kl);
+    slp_host_key_set(K_APP, ka);
+    slp_host_key_set(K_GRP_LINK, kgl);
+    slp_host_key_set(K_GRP_APP, kga);
+    slp_host_key_set(HAL_HOST_APP_KEY, ka);
+    memset(&fk, 0, sizeof(fk));
+    lock_app_init(&app);
+    ble_node_init(&node, &ops, NULL, LOCK_EUI, &app, K_LINK, K_APP, 42, 0);
+    ble_node_set_group_keys(&node, 0, K_GRP_LINK, K_GRP_APP);
+    ble_gw_t g[2] = { { GW1_EUI, { 1, 1, 1, 1, 1, 0xC1 }, SLB_ROLE_PRIMARY },
+                      { GW2_EUI, { 2, 2, 2, 2, 2, 0xC2 }, SLB_ROLE_BACKUP } };
+    ble_node_bind(&node, g, 2, 0);
+}
+
+static void test_node_auth_heartbeat_command(void)
+{
+    node_setup();
+    CHECK_EQ(fk.adv_ms, SLB_ADV_FAST_MS);
+    slb_adv_t a;
+    CHECK_EQ(slb_adv_parse(fk.adv, SLB_ADV_LEN, &a), SLP_OK);
+    CHECK_EQ(a.eui, LOCK_EUI);
+    CHECK_EQ(slb_adv_verify(K_LINK, &a), SLP_OK);
+    CHECK(slb_adv_verify(K_APP, &a) != SLP_OK);
+
+    connect_and_auth(ADDR1, 1000);
+    CHECK(ble_node_ready(&node));
+    CHECK_EQ(fk.latency, SLB_CONN_LATENCY);
+    CHECK_EQ(fk.adv_ms, 0); /* not advertising while connected */
+    CHECK_EQ(hal_host.unix_time, 0x665E1000u); /* AUTH_RSP sets the clock */
+    /* BOOT heartbeat goes out right away */
+    CHECK_EQ(fk.nframes, 1);
+    uint8_t seq;
+    CHECK_EQ(uplink_cmd(0, &seq, NULL, NULL, NULL), SLP_EVT_HEARTBEAT);
+    gw_ack(seq, 1100);
+    CHECK_EQ(node.upq.count, 0);
+
+    /* remote unlock: the lock ACKs the frame and reports the result */
+    uint8_t m[SLP_MAX_FRAME_LEN];
+    slp_app_writer_t w;
+    slp_app_hdr_t h = { .cmd = SLP_CMD_UNLOCK, .msg_id = 7001, .expires_at = 0 };
+    slp_app_begin(&w, m, sizeof(m), &h);
+    slp_app_put_u16(&w, SLP_TLV_DURATION_S, 5);
+    size_t sl;
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m, w.len, sizeof(m), &sl), SLP_OK);
+    fk.nframes = 0;
+    gw_send(SLP_FT_DATA, true, 0x33, SLP_ADDR_NONE, 0, K_LINK, m, sl, 1200);
+    CHECK_EQ(fk.nframes, 2);
+    uint8_t buf[SLP_MAX_FRAME_LEN];
+    slp_frame_t f;
+    CHECK_EQ(gw_open(0, &f, buf), SLP_OK);
+    CHECK_EQ(f.type, SLP_FT_ACK);
+    CHECK_EQ(f.seq, 0x33);
+    slp_app_hdr_t rh;
+    CHECK_EQ(uplink_cmd(1, &seq, &rh, NULL, NULL), SLP_RSP_RESULT);
+    CHECK_EQ(rh.msg_id, 7001u);
+    CHECK_EQ(app.core.state, LOCK_ST_UNLOCKED);
+
+    /* the same frame replayed is dropped before anything happens */
+    int before = fk.nframes;
+    ble_node_on_rx(&node, m, 0, 1300); /* garbage length: ignored */
+    slp_frame_t rf = { .type = SLP_FT_DATA, .security = true, .ack_request = true, .seq = 0x33, .pan_id = SLB_PAN,
+                       .frame_counter = gw_fc, .key_id = SLP_KEY_LINK, .payload = m, .payload_len = sl };
+    uint8_t rb[SLP_MAX_FRAME_LEN];
+    size_t rn;
+    slp_frame_encode_secure(K_LINK, GW1_EUI, &rf, rb, sizeof(rb), &rn);
+    ble_node_on_rx(&node, rb, rn, 1300);
+    CHECK_EQ(fk.nframes, before);
+    CHECK_EQ(node.replays, 1u);
+
+    /* a frame sealed with another gateway's EUI (nonce) does not verify */
+    rf.frame_counter = ++gw_fc;
+    slp_frame_encode_secure(K_LINK, GW2_EUI, &rf, rb, sizeof(rb), &rn);
+    ble_node_on_rx(&node, rb, rn, 1300);
+    CHECK_EQ(node.mic_fail, 1u);
+}
+
+static void test_node_offline_card_and_reconnect(void)
+{
+    node_setup();
+    connect_and_auth(ADDR1, 1000);
+    uint8_t seq;
+    uplink_cmd(0, &seq, NULL, NULL, NULL);
+    gw_ack(seq, 1010);
+
+    /* link lost: opening the door still works, records wait in the lock */
+    ble_node_on_disconnect(&node, 2000);
+    CHECK_EQ(node.link.state, BLE_LS_ADV);
+    CHECK_EQ(fk.adv_allow, SLB_ROLE_PRIMARY);
+    hal_host.unix_time = 0x665E2000u;
+    for (int i = 0; i < 6; i++) lock_app_keypad(&app, (const uint8_t *)"000000", 6); /* wrong codes -> alarm */
+    fk.nframes = 0;
+    ble_node_tick(&node, 2100);
+    CHECK_EQ(fk.nframes, 0);
+    CHECK(node.alarm_pending);
+    slb_adv_t a;
+    CHECK_EQ(slb_adv_parse(fk.adv, SLB_ADV_LEN, &a), SLP_OK);
+    CHECK(a.flags & SLB_ADV_F_ALARM);
+    CHECK_EQ(slb_adv_verify(K_LINK, &a), SLP_OK);
+
+    /* back: RECONNECT heartbeat first, then the stored records one by one */
+    connect_and_auth(ADDR1, 3000);
+    CHECK(ble_node_ready(&node));
+    CHECK(!node.alarm_pending);
+    slp_app_reader_t r;
+    slp_app_hdr_t h;
+    uint8_t msg[SLP_MAX_FRAME_LEN];
+    size_t ml;
+    CHECK_EQ(uplink_cmd(0, &seq, &h, msg, &ml), SLP_EVT_HEARTBEAT);
+    const uint8_t *v;
+    uint8_t l;
+    slp_app_parse(&r, msg, ml, &h);
+    CHECK(slp_app_find(&r, SLP_TLV_HB_REASON, &v, &l) == 1 && v[0] == SLP_HB_RECONNECT);
+    int got_alarm = 0, sent = 0;
+    for (int round = 0; round < 20 && sent < 20; round++) {
+        int i = fk.nframes - 1;
+        uint8_t cmd = uplink_cmd(i, &seq, NULL, NULL, NULL);
+        if (cmd == SLP_EVT_ALARM) got_alarm++;
+        fk.nframes = 0;
+        gw_ack(seq, 3100 + (uint32_t)round);
+        sent++;
+        if (fk.nframes == 0) break;
+    }
+    CHECK(got_alarm >= 1);
+    CHECK_EQ(node.upq.count, 0);
+}
+
+static void test_node_group_and_rebind(void)
+{
+    node_setup();
+    connect_and_auth(ADDR1, 1000);
+    uint8_t seq;
+    uplink_cmd(0, &seq, NULL, NULL, NULL);
+    gw_ack(seq, 1010);
+
+    /* broadcast lockdown sealed with the gateway's group keys */
+    uint8_t m[SLP_MAX_FRAME_LEN];
+    slp_app_writer_t w;
+    slp_app_hdr_t h = { .cmd = SLP_CMD_LOCKDOWN, .msg_id = 9001 };
+    slp_app_begin(&w, m, sizeof(m), &h);
+    size_t sl;
+    slp_app_seal_down(K_GRP_APP, GW1_EUI, m, w.len, sizeof(m), &sl);
+    fk.nframes = 0;
+    gw_send(SLP_FT_DATA, true, 0x44, SLP_ADDR_SHORT, SLP_SHORT_BROADCAST, K_GRP_LINK, m, sl, 1100);
+    CHECK_EQ(fk.nframes, 2);
+    CHECK_EQ(app.core.state, LOCK_ST_LOCKDOWN);
+    uplink_cmd(1, &seq, NULL, NULL, NULL);
+    gw_ack(seq, 1110);
+
+    /* platform rebinding: new backup, primary unchanged, link kept */
+    slp_app_hdr_t ch = { .cmd = SLP_CMD_CONFIG, .msg_id = 9002 };
+    slp_app_begin(&w, m, sizeof(m), &ch);
+    uint8_t e[15];
+    for (int i = 0; i < 8; i++) e[i] = (uint8_t)(GW1_EUI >> (8 * i));
+    memcpy(e + 8, ADDR1, 6);
+    e[14] = SLB_ROLE_PRIMARY;
+    slp_app_put(&w, SLP_TLV_CFG_BLE_GW, e, 15);
+    uint64_t gw3 = 0x6A00000000000103ull;
+    for (int i = 0; i < 8; i++) e[i] = (uint8_t)(gw3 >> (8 * i));
+    memcpy(e + 8, ADDRX, 6);
+    e[14] = SLB_ROLE_BACKUP;
+    slp_app_put(&w, SLP_TLV_CFG_BLE_GW, e, 15);
+    slp_app_seal_down(K_APP, LOCK_EUI, m, w.len, sizeof(m), &sl);
+    gw_send(SLP_FT_DATA, true, 0x45, SLP_ADDR_NONE, 0, K_LINK, m, sl, 1200);
+    CHECK_EQ(fk.nbound, 2);
+    CHECK_EQ(node.link.gw[1].eui, gw3);
+    CHECK(ble_node_ready(&node));
+    CHECK_EQ(fk.disconnects, 0);
+}
+
+static void test_node_auth_failures(void)
+{
+    node_setup();
+    fk.nframes = 0;
+    ble_node_on_connect(&node, ADDR1, 1000);
+    /* AUTH_RSP with a wrong challenge: stays unauthenticated, then times out */
+    uint8_t rsp[SLB_AUTH_RSP_LEN] = { SLB_MAC_AUTH_RSP, 1, 2, 3, 4, 5, 6, 7, 8 };
+    gw_send(SLP_FT_MAC_CMD, false, 1, SLP_ADDR_NONE, 0, K_LINK, rsp, sizeof(rsp), 1010);
+    CHECK_EQ(node.link.state, BLE_LS_CONNECTED);
+    /* commands before authentication are ignored */
+    uint8_t m[32] = { 0 };
+    gw_send(SLP_FT_DATA, true, 2, SLP_ADDR_NONE, 0, K_LINK, m, 20, 1020);
+    CHECK_EQ(node.cmds, 0u);
+    ble_node_tick(&node, 1000 + SLB_AUTH_TIMEOUT_MS);
+    CHECK_EQ(fk.disconnects, 1);
+    ble_node_on_disconnect(&node, 1000 + SLB_AUTH_TIMEOUT_MS + 5);
+    CHECK_EQ(node.link.state, BLE_LS_ADV);
+}
+
+/* Cross-language vector: common/slpgo/ble must build the same bytes. */
+static void test_adv_vector(void)
+{
+    static const uint8_t key[16] = "0123456789abcdef";
+    slp_host_key_set(50, key);
+    uint8_t adv[SLB_ADV_LEN];
+    CHECK_EQ(slb_adv_build(50, 0x5A00000000010203ull, SLB_ADV_F_ANY | SLB_ADV_F_ALARM, 0x01020304u, adv), SLP_OK);
+    char hex[2 * SLB_ADV_LEN + 1];
+    for (unsigned i = 0; i < SLB_ADV_LEN; i++) sprintf(hex + 2 * i, "%02x", adv[i]);
+    printf("    adv vector %s\n", hex);
+    CHECK(strcmp(hex, "02010615ffffff0103030201000000005a04030201c20496d2") == 0);
+    slb_adv_t a;
+    CHECK_EQ(slb_adv_parse(adv, sizeof(adv), &a), SLP_OK);
+    CHECK_EQ(a.ctr, 0x01020304u);
+    CHECK_EQ(slb_adv_verify(50, &a), SLP_OK);
+    adv[9]++; /* tamper with the EUI */
+    CHECK_EQ(slb_adv_parse(adv, sizeof(adv), &a), SLP_OK);
+    CHECK(slb_adv_verify(50, &a) != SLP_OK);
+}
+
+int main(void)
+{
+    printf("ble tests\n");
+    RUN(test_link_adv_tiers);
+    RUN(test_link_primary_window_and_backup);
+    RUN(test_link_auth_timeout_and_low_batt);
+    RUN(test_node_auth_heartbeat_command);
+    RUN(test_node_offline_card_and_reconnect);
+    RUN(test_node_group_and_rebind);
+    RUN(test_node_auth_failures);
+    RUN(test_adv_vector);
+    UNIT_DONE();
+}

@@ -4,6 +4,7 @@ add_library(slp STATIC
     src/app.c
     src/slot.c
     src/secure.c
+    src/ble.c
 )
 target_include_directories(slp PUBLIC include)
 target_compile_options(slp PRIVATE -Wall -Wextra -Werror)

@@ -7,6 +7,7 @@
 //	sl/v1/{tenant}/{gateway}/up/event     access log, alarms, battery
 //	sl/v1/{tenant}/{gateway}/up/join      forwarded join requests
 //	sl/v1/{tenant}/{gateway}/up/status    online state (retained, LWT)
+//	sl/v1/{tenant}/{gateway}/up/link      BLE edition: a lock's connection came up / went down
 //
 // In a private (on-premise) deployment the tenant is the school.
 package topics
@@ -28,9 +29,10 @@ const (
 	UpEvent  Kind = "up/event"
 	UpJoin   Kind = "up/join"
 	UpStatus Kind = "up/status"
+	UpLink   Kind = "up/link"
 )
 
-var known = map[Kind]bool{DownCmd: true, DownGw: true, UpAck: true, UpResult: true, UpEvent: true, UpJoin: true, UpStatus: true}
+var known = map[Kind]bool{DownCmd: true, DownGw: true, UpAck: true, UpResult: true, UpEvent: true, UpJoin: true, UpStatus: true, UpLink: true}
 
 // Build returns the topic for a tenant/gateway/kind.
 func Build(tenant, gateway string, k Kind) string {
