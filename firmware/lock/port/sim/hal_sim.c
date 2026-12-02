@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE /* macOS: keep BSD extensions (MSG_DONTWAIT) visible */
 #include "hal_sim.h"
 
 #include <time.h>

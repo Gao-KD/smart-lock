@@ -16,6 +16,18 @@ jobs:
           cmake --build build -j
           ctest --test-dir build --output-on-failure
 
+  # Same build on macOS (Apple clang, macOS SDK headers): developers run
+  # scripts/sim.sh and scripts/blesim.sh on Macs.
+  c-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test (Apple clang)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure
+
   go:
     runs-on: ubuntu-24.04
     strategy:
