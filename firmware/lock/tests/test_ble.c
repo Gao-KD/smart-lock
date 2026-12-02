@@ -241,8 +241,8 @@ static void connect_and_auth(const uint8_t addr[6], uint32_t now)
 
 static void node_setup(void)
 {
-    static const uint8_t kl[16] = "link-key-0123456", ka[16] = "app--key-0123456";
-    static const uint8_t kgl[16] = "grp-link-0123456", kga[16] = "grp-app--0123456";
+    static const uint8_t kl[] = "link-key-0123456", ka[] = "app--key-0123456";
+    static const uint8_t kgl[] = "grp-link-0123456", kga[] = "grp-app--0123456";
     hal_host_reset();
     slp_host_key_set(K_LINK, kl);
     slp_host_key_set(K_APP, ka);
@@ -435,7 +435,7 @@ static void test_node_auth_failures(void)
 /* Cross-language vector: common/slpgo/ble must build the same bytes. */
 static void test_adv_vector(void)
 {
-    static const uint8_t key[16] = "0123456789abcdef";
+    static const uint8_t key[] = "0123456789abcdef";
     slp_host_key_set(50, key);
     uint8_t adv[SLB_ADV_LEN];
     CHECK_EQ(slb_adv_build(50, 0x5A00000000010203ull, SLB_ADV_F_ANY | SLB_ADV_F_ALARM, 0x01020304u, adv), SLP_OK);

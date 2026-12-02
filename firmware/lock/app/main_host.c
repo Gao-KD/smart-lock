@@ -14,7 +14,7 @@ static lock_app_t app;
 int main(void)
 {
     hal_host_reset();
-    static const uint8_t demo_key[16] = "host-demo-k_app!"; /* K_app for offline passwords */
+    static const uint8_t demo_key[] = "host-demo-k_app!"; /* K_app for offline passwords */
     slp_host_key_set(HAL_HOST_APP_KEY, demo_key);
     lock_app_init(&app);
 
