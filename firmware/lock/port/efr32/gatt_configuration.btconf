@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GATT database of the BLE edition lock (docs/ble/protocol.md 3.1, 8.1).
+  Simplicity Studio generates gatt_db.c / gatt_db.h (gattdb_slb_rx ...) from it.
+
+  gatt_caching is off and the layout must stay fixed: the gateway's BLE
+  controller caches the RX/TX handles per lock (firmware/gwncp/efr32/ncp_app.c)
+  and rediscovers only when enabling notifications fails. Add new
+  characteristics at the end of the SLB service, never in between.
+-->
+<gatt gatt_caching="false" generic_attribute_service="true" header="gatt_db.h" name="smart-lock BLE" out="gatt_db.c" prefix="gattdb_">
+  <service advertise="false" name="Generic Access" requirement="mandatory" sourceId="org.bluetooth.service.generic_access" type="primary" uuid="1800">
+    <characteristic const="true" id="device_name" name="Device Name" sourceId="org.bluetooth.characteristic.gap.device_name" uuid="2A00">
+      <properties read="true" read_requirement="optional"/>
+      <value length="7" type="utf-8" variable_length="false">SL-LOCK</value>
+    </characteristic>
+  </service>
+  <service advertise="false" id="slb" name="SLB lock" requirement="mandatory" type="primary" uuid="5a1b0001-8f2c-4b6e-9d3a-6c0e5b7a1f00">
+    <!-- gateway -> lock: one SLP frame per write -->
+    <characteristic const="false" id="slb_rx" name="RX" uuid="5a1b0002-8f2c-4b6e-9d3a-6c0e5b7a1f00">
+      <properties write_no_response="true" write_no_response_requirement="optional"/>
+      <value length="244" type="hex" variable_length="true"/>
+    </characteristic>
+    <!-- lock -> gateway: one SLP frame per notification -->
+    <characteristic const="false" id="slb_tx" name="TX" uuid="5a1b0003-8f2c-4b6e-9d3a-6c0e5b7a1f00">
+      <properties notify="true" notify_requirement="optional"/>
+      <value length="244" type="hex" variable_length="true"/>
+    </characteristic>
+    <!-- phone key: phone -> lock -->
+    <characteristic const="false" id="slb_phone_rx" name="PHONE_RX" uuid="5a1b0004-8f2c-4b6e-9d3a-6c0e5b7a1f00">
+      <properties write_no_response="true" write_no_response_requirement="optional"/>
+      <value length="32" type="hex" variable_length="true"/>
+    </characteristic>
+    <!-- phone key: lock -> phone -->
+    <characteristic const="false" id="slb_phone_tx" name="PHONE_TX" uuid="5a1b0005-8f2c-4b6e-9d3a-6c0e5b7a1f00">
+      <properties notify="true" notify_requirement="optional"/>
+      <value length="32" type="hex" variable_length="true"/>
+    </characteristic>
+  </service>
+</gatt>

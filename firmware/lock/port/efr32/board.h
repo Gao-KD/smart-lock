@@ -166,6 +166,28 @@
 #define BOARD_KEY_ID_APP(s)    (BOARD_KEY_ID_SLOT(s) + 2u)
 #define BOARD_KEY_ID_GRP(s)    (BOARD_KEY_ID_SLOT(s) + 3u)
 
+/* BLE edition: K_grp of each bound gateway (link + app), by binding index
+ * (docs/ble/protocol.md 3.2). */
+#define BOARD_KEY_ID_BLE_GRP_LINK(i) (0x00010200u + 0x10u * (uint32_t)(i))
+#define BOARD_KEY_ID_BLE_GRP_APP(i)  (BOARD_KEY_ID_BLE_GRP_LINK(i) + 1u)
+
+/* NVM3 object keys (BLE edition). */
+#define BOARD_NVM_KEY_SLOT    0x1000u /* u8: active key slot A/B */
+#define BOARD_NVM_TXCTR       0x1001u /* u32: link frame counter bound (persist_txctr) */
+#define BOARD_NVM_BLE_BINDING 0x1002u /* ble_gw_t[2] + count (persist_binding) */
+
+/* Touch keypad controller on I2C0 (board-spec 6.4). The part is chosen by
+ * the hardware team; the driver reads the key bitmap as KEY_BYTES bytes,
+ * little-endian, from register KEY_REG of the 7-bit address KEY_I2C_ADDR.
+ * THESE THREE VALUES ARE PLACEHOLDERS until the part is fixed: take them
+ * from its datasheet (and the channel wiring for BOARD_KEYMAP). */
+#define BOARD_KEY_I2C_ADDR   0x50u
+#define BOARD_KEY_REG        0x08u
+#define BOARD_KEY_BYTES      2u
+#define BOARD_KEY_I2C_HZ     100000u
+/* Controller channel n -> key ('0'..'9', '*', '#', 'B' = bell, 0 = unused). */
+#define BOARD_KEYMAP { '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#', 'B', 0, 0, 0 }
+
 /* Switch inputs: all active low with the internal pull-up and the glitch
  * filter enabled; the board adds 100 nF to GND on each (debounce, ESD). */
 #define BOARD_INPUT_ACTIVE_LOW 1
