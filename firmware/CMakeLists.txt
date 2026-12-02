@@ -7,6 +7,9 @@ add_library(lock_logic STATIC
     lock/mac/lock_mac.c
     lock/ble/ble_link.c
     lock/ble/ble_node.c
+    lock/app/lock_main_ble.c
+    lock/drivers/fm17550.c
+    lock/drivers/keypad.c
 )
 target_include_directories(lock_logic PUBLIC
     lock/hal
@@ -15,6 +18,7 @@ target_include_directories(lock_logic PUBLIC
     lock/app
     lock/mac
     lock/ble
+    lock/drivers
 )
 target_link_libraries(lock_logic PUBLIC slp)
 target_compile_options(lock_logic PRIVATE -Wall -Wextra -Werror)
@@ -40,6 +44,19 @@ if(SMARTLOCK_BUILD_TESTS)
     target_link_libraries(ble_tests PRIVATE lock_logic lock_hal_host slp_crypto_host)
     target_compile_options(ble_tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME ble_tests COMMAND ble_tests)
+
+    # Board drivers (FM17550 reader, keypad) and the BLE lock main loop.
+    add_executable(lock_board_tests lock/tests/test_drivers.c)
+    target_include_directories(lock_board_tests PRIVATE ${CMAKE_SOURCE_DIR}/common/slp/tests)
+    target_link_libraries(lock_board_tests PRIVATE lock_logic lock_hal_host slp_crypto_host)
+    target_compile_options(lock_board_tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME lock_board_tests COMMAND lock_board_tests)
+
+    add_executable(lock_main_tests lock/tests/test_lock_main.c)
+    target_include_directories(lock_main_tests PRIVATE ${CMAKE_SOURCE_DIR}/common/slp/tests)
+    target_link_libraries(lock_main_tests PRIVATE lock_logic lock_hal_host slp_crypto_host)
+    target_compile_options(lock_main_tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME lock_main_tests COMMAND lock_main_tests)
 
     # The EFR32 board pin map, checked against the FG28 QFN68 facts.
     add_executable(board_tests lock/tests/test_board.c)
@@ -79,3 +96,4 @@ if(SMARTLOCK_BUILD_TESTS)
     target_compile_options(sim_net_tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME sim_net_tests COMMAND sim_net_tests)
 endif()
+add_subdirectory(gateway)

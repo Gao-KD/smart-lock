@@ -14,9 +14,15 @@
 extern "C" {
 #endif
 
+/* Small targets that use this software backend (the nRF52832 gateway)
+ * shrink the key table with -DSLP_HOST_MAX_KEYS=... */
+#ifndef SLP_HOST_MAX_KEYS
 #define SLP_HOST_MAX_KEYS 8192u
+#endif
 /* The last few handles are session slots (slp_key_session_import). */
+#ifndef SLP_HOST_SESSION_KEYS
 #define SLP_HOST_SESSION_KEYS 8u
+#endif
 
 /* Installs raw key material for a handle (host backend only). */
 int slp_host_key_set(slp_key_handle_t h, const uint8_t key[16]);

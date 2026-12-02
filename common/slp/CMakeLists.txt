@@ -25,4 +25,10 @@ if(SMARTLOCK_BUILD_TESTS)
     target_link_libraries(slp_secure_tests PRIVATE slp slp_crypto_host)
     target_compile_options(slp_secure_tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME slp_secure_tests COMMAND slp_secure_tests)
+
+    # Interop vectors of docs/ble/lock-firmware-guide.md (Go side: common/slpgo/ble).
+    add_executable(slp_ble_vector_tests tests/test_ble_vectors.c)
+    target_link_libraries(slp_ble_vector_tests PRIVATE slp slp_crypto_host)
+    target_compile_options(slp_ble_vector_tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME slp_ble_vector_tests COMMAND slp_ble_vector_tests)
 endif()
