@@ -145,6 +145,10 @@ int main(void)
     nrf_gpio_cfg_output(PIN_LED_SETUP);
     console_init();
     LOG("smart-lock BLE gateway, " BOARD_NAME " + W5500");
+    uint32_t rr = NRF_POWER->RESETREAS;
+    NRF_POWER->RESETREAS = rr; /* write 1 to clear */
+    LOG("reset reason 0x%08lx%s%s%s%s", (unsigned long)rr, (rr & 1u) ? " pin" : "", (rr & 2u) ? " WATCHDOG" : "",
+        (rr & 4u) ? " software" : "", (rr & 8u) ? " LOCKUP" : "");
 
     APP_ERROR_CHECK(nrf_sdh_enable_request()); /* LF clock for RTC2; FDS writes through the SoftDevice */
     clock_start();
@@ -216,12 +220,37 @@ int main(void)
     }
 }
 
-/* Errors: print and restart (the gateway must come back on its own). */
+/* Errors: print and restart (the gateway must come back on its own).
+ * A SoftDevice assert arrives here at high priority, where the UART
+ * interrupt cannot run, so the line goes out through console_panic. */
 void app_error_fault_handler(uint32_t id, uint32_t pc, uint32_t info)
 {
-    LOG("fatal error id 0x%08lx pc 0x%08lx info 0x%08lx: restarting", (unsigned long)id, (unsigned long)pc,
-        (unsigned long)info);
-    for (volatile uint32_t i = 0; i < 2000000u; i++) {
-    } /* let the UART drain */
+    if (id == NRF_FAULT_ID_SDK_ERROR && info) {
+        const error_info_t *e = (const error_info_t *)info;
+        console_panic("fatal: error %lu at %s:%lu: restarting", (unsigned long)e->err_code,
+                      e->p_file_name ? (const char *)e->p_file_name : "?", (unsigned long)e->line_num);
+    } else {
+        console_panic("fatal error id 0x%08lx pc 0x%08lx info 0x%08lx: restarting", (unsigned long)id,
+                      (unsigned long)pc, (unsigned long)info);
+    }
     NVIC_SystemReset();
+}
+
+/* HardFault: print where it happened instead of spinning until the watchdog. */
+void hardfault_report(const uint32_t *sp) __attribute__((used));
+void hardfault_report(const uint32_t *sp)
+{
+    console_panic("HardFault pc 0x%08lx lr 0x%08lx cfsr 0x%08lx hfsr 0x%08lx bfar 0x%08lx: restarting",
+                  (unsigned long)sp[6], (unsigned long)sp[5], (unsigned long)SCB->CFSR,
+                  (unsigned long)SCB->HFSR, (unsigned long)SCB->BFAR);
+    NVIC_SystemReset();
+}
+
+__attribute__((naked)) void HardFault_Handler(void)
+{
+    __asm volatile("tst lr, #4\n"
+                   "ite eq\n"
+                   "mrseq r0, msp\n"
+                   "mrsne r0, psp\n"
+                   "b hardfault_report\n");
 }

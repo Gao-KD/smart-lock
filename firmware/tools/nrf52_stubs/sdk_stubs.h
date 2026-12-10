@@ -16,6 +16,8 @@ typedef uint32_t ret_code_t;
 #define NRF_ERROR_RESOURCES 19
 #define APP_ERROR_CHECK(e) do { if ((e) != NRF_SUCCESS) for (;;) {} } while (0)
 #define APP_IRQ_PRIORITY_LOWEST 7
+#define NRF_FAULT_ID_SDK_ERROR 0x4001
+typedef struct { uint32_t line_num; uint8_t const *p_file_name; uint32_t err_code; } error_info_t;
 
 /* nrf.h */
 typedef struct { volatile uint32_t DEVICEADDR[2]; } NRF_FICR_Type;
@@ -24,6 +26,12 @@ extern NRF_FICR_Type *NRF_FICR;
 extern NRF_RTC_Type *NRF_RTC2;
 typedef struct { volatile uint32_t CONFIG, CRV, RREN, TASKS_START, RR[8]; } NRF_WDT_Type;
 extern NRF_WDT_Type *NRF_WDT;
+typedef struct { volatile uint32_t TASKS_STARTTX, TASKS_STOPTX, EVENTS_ENDTX, EVENTS_TXSTOPPED, INTENCLR, ENABLE; struct { volatile uint32_t PTR, MAXCNT; } TXD; } NRF_UARTE_Type;
+extern NRF_UARTE_Type *NRF_UARTE0;
+typedef struct { volatile uint32_t RESETREAS; } NRF_POWER_Type;
+extern NRF_POWER_Type *NRF_POWER;
+typedef struct { volatile uint32_t CFSR, HFSR, BFAR, MMFAR; } SCB_Type;
+extern SCB_Type *SCB;
 void NVIC_SystemReset(void);
 
 /* nrf_gpio.h / nrf_delay.h */

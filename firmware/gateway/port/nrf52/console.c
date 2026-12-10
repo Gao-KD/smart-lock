@@ -6,6 +6,7 @@
 #include "app_error.h"
 #include "app_uart.h"
 #include "board_nrf52.h"
+#include "nrf.h"
 #include "nrf_uart.h"
 
 
@@ -47,6 +48,33 @@ void console_printf(const char *fmt, ...)
     b[n++] = '\n';
     for (int i = 0; i < n; i++) {
         if (app_uart_put((uint8_t)b[i]) != NRF_SUCCESS) break; /* FIFO full: drop the rest */
+    }
+}
+
+void console_panic(const char *fmt, ...)
+{
+    static char b[200]; /* RAM: EasyDMA reads from here */
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b + 2, sizeof(b) - 4, fmt, ap);
+    va_end(ap);
+    if (n < 0) n = 0;
+    if ((size_t)n > sizeof(b) - 5) n = (int)sizeof(b) - 5;
+    b[0] = '\r', b[1] = '\n'; /* after whatever partial line was on the wire */
+    n += 2;
+    b[n++] = '\r';
+    b[n++] = '\n';
+    if (!NRF_UARTE0->ENABLE) return;
+    NRF_UARTE0->INTENCLR = 0xFFFFFFFFu;
+    NRF_UARTE0->EVENTS_TXSTOPPED = 0;
+    NRF_UARTE0->TASKS_STOPTX = 1;
+    for (volatile uint32_t i = 0; i < 100000u && !NRF_UARTE0->EVENTS_TXSTOPPED; i++) {
+    }
+    NRF_UARTE0->EVENTS_ENDTX = 0;
+    NRF_UARTE0->TXD.PTR = (uint32_t)b;
+    NRF_UARTE0->TXD.MAXCNT = (uint32_t)n;
+    NRF_UARTE0->TASKS_STARTTX = 1;
+    for (volatile uint32_t i = 0; i < 4000000u && !NRF_UARTE0->EVENTS_ENDTX; i++) {
     }
 }
 

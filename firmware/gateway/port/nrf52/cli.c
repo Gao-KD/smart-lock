@@ -194,10 +194,16 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
         ok = n >= 1 && n <= (int)GW_MAX_CONNS;
         if (ok) p->max_conns = (uint8_t)n;
     } else if (!strcmp(c, "save")) {
-        if (!prov_complete(p)) LOG("warning: provisioning incomplete");
         LOG("saving...");
-        LOG(storage_prov_save(p) ? "saved, rebooting" : "save failed, rebooting");
-        reboot();
+        bool saved = storage_prov_save(p);
+        if (!prov_complete(p)) {
+            /* stay up so the missing settings can be entered */
+            LOG(saved ? "saved; still missing: id, tenant, eui, kwrap or broker (see 'show'), then 'save' again"
+                      : "save failed");
+        } else {
+            LOG(saved ? "saved, rebooting" : "save failed, rebooting");
+            reboot();
+        }
     } else if (!strcmp(c, "erase")) {
         storage_prov_erase();
         storage_config_erase();
