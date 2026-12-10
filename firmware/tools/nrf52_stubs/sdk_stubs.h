@@ -33,6 +33,7 @@ extern NRF_POWER_Type *NRF_POWER;
 typedef struct { volatile uint32_t CFSR, HFSR, BFAR, MMFAR; } SCB_Type;
 extern SCB_Type *SCB;
 void NVIC_SystemReset(void);
+#define SD_EVT_IRQHandler SWI2_EGU2_IRQHandler /* nrf_sdm.h */
 
 /* nrf_gpio.h / nrf_delay.h */
 void nrf_gpio_cfg_output(uint32_t pin);

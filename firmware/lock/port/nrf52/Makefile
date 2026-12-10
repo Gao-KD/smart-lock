@@ -51,6 +51,7 @@ APP_SRC := \
   main.c ble_periph.c hal_nrf52.c \
   $(GWPORT)/console.c \
   $(GWPORT)/syscalls.c \
+  $(GWPORT)/sdh_poll.c \
   $(LOCK)/core/lock_core.c \
   $(LOCK)/credential/credential.c \
   $(LOCK)/credential/offline_pwd.c \

@@ -59,7 +59,7 @@ SDK_CONFIG_SRC := $(SDK)/examples/ble_central/ble_app_multilink_central/$(BOARD)
 SDK_CONFIG     := config/$(BOARD)/sdk_config.h
 
 APP_SRC := \
-  main.c ble_central.c eth_w5500.c storage.c cli.c console.c syscalls.c \
+  main.c ble_central.c eth_w5500.c storage.c cli.c console.c syscalls.c sdh_poll.c \
   $(ROOT)/firmware/gateway/core/gw.c \
   $(ROOT)/firmware/gateway/core/gw_app.c \
   $(ROOT)/firmware/gateway/core/gw_json.c \
