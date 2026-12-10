@@ -31,6 +31,7 @@ static void fds_evt(fds_evt_t const *e)
 {
     switch (e->id) {
     case FDS_EVT_INIT:
+        if (e->result != NRF_SUCCESS) LOG("flash: FDS init failed: %lu", (unsigned long)e->result);
         inited = e->result == NRF_SUCCESS;
         break;
     case FDS_EVT_WRITE:
@@ -49,9 +50,21 @@ static void fds_evt(fds_evt_t const *e)
 
 bool storage_busy(void) { return writes > 0; }
 
+extern uint32_t gw_millis(void);
+
+/* SoC events complete the flash operation. Give up after 5 s so a stuck
+ * write shows up on the console instead of hanging the gateway. */
 static void wait_idle(void)
 {
-    while (writes > 0) nrf_sdh_evts_poll(); /* SoC events complete the flash operation */
+    uint32_t t = gw_millis();
+    while (writes > 0) {
+        nrf_sdh_evts_poll();
+        if (gw_millis() - t > 5000) {
+            LOG("flash: no completion event after 5 s (%d pending)", writes);
+            writes = 0;
+            return;
+        }
+    }
 }
 
 void storage_init(void)
@@ -61,6 +74,24 @@ void storage_init(void)
     while (!inited) nrf_sdh_evts_poll();
     fds_stat_t st;
     if (fds_stat(&st) == NRF_SUCCESS && st.dirty_records > 8) (void)fds_gc();
+    storage_report();
+}
+
+void storage_report(void)
+{
+    fds_stat_t st;
+    ret_code_t err = fds_stat(&st);
+    if (err != NRF_SUCCESS) {
+        LOG("flash: fds_stat failed: %lu", (unsigned long)err);
+        return;
+    }
+    fds_record_desc_t d;
+    fds_find_token_t tok;
+    memset(&tok, 0, sizeof(tok));
+    bool prov = fds_record_find(FILE_GW, KEY_PROV, &d, &tok) == NRF_SUCCESS;
+    LOG("flash: %u pages, %u valid / %u dirty records, %u words used%s, provisioning record %s",
+        (unsigned)st.pages_available, (unsigned)st.valid_records, (unsigned)st.dirty_records,
+        (unsigned)st.words_used, st.corruption ? ", CORRUPTION" : "", prov ? "present" : "absent");
 }
 
 static bool find(uint16_t key, fds_record_desc_t *d)
@@ -117,6 +148,11 @@ bool storage_prov_save(const prov_t *p)
     prov_buf.p.magic = PROV_MAGIC;
     bool ok = put(KEY_PROV, prov_buf.w, sizeof(prov_buf.w) / 4);
     wait_idle();
+    if (ok) { /* read it back: what the next boot will see */
+        static prov_t back;
+        ok = storage_prov_load(&back) && !memcmp(&back, &prov_buf.p, sizeof(back));
+        if (!ok) LOG("flash: provisioning record does not read back");
+    }
     return ok;
 }
 

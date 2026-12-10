@@ -13,6 +13,7 @@
  *   maxconns <1..15>
  *   save                         store and reboot
  *   erase                        forget provisioning and the lock list
+ *   flash                        FDS statistics (records, pages, corruption)
  *   reboot
  */
 #include "cli.h"
@@ -27,6 +28,16 @@
 #include "slp/crypto_host.h"
 
 extern uint32_t gw_millis(void);
+
+/* Give the UART time to send what is queued (512 bytes at 115200 baud is
+ * about 45 ms) so the last lines are not lost to the reset. */
+static void reboot(void)
+{
+    uint32_t t = gw_millis();
+    while (gw_millis() - t < 100) {
+    }
+    NVIC_SystemReset();
+}
 
 static bool ip4(const char *s, uint8_t out[4])
 {
@@ -184,14 +195,16 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
         if (ok) p->max_conns = (uint8_t)n;
     } else if (!strcmp(c, "save")) {
         if (!prov_complete(p)) LOG("warning: provisioning incomplete");
-        LOG(storage_prov_save(p) ? "saved, rebooting" : "save failed");
-        NVIC_SystemReset();
+        LOG("saving...");
+        LOG(storage_prov_save(p) ? "saved, rebooting" : "save failed, rebooting");
+        reboot();
     } else if (!strcmp(c, "erase")) {
         storage_prov_erase();
         storage_config_erase();
         LOG("erased, rebooting");
-        NVIC_SystemReset();
-    } else if (!strcmp(c, "reboot")) NVIC_SystemReset();
+        reboot();
+    } else if (!strcmp(c, "flash")) storage_report();
+    else if (!strcmp(c, "reboot")) reboot();
     else ok = false;
-    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase reboot)", c);
+    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase flash reboot)", c);
 }
