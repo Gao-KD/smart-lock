@@ -49,9 +49,21 @@ static void fds_evt(fds_evt_t const *e)
 
 bool storage_busy(void) { return writes > 0; }
 
+extern uint32_t gw_millis(void);
+
+/* SoC events complete the flash operation. Give up after 5 s so a stuck
+ * write shows up on the console instead of hanging the gateway. */
 static void wait_idle(void)
 {
-    while (writes > 0) nrf_sdh_evts_poll(); /* SoC events complete the flash operation */
+    uint32_t t = gw_millis();
+    while (writes > 0) {
+        nrf_sdh_evts_poll();
+        if (gw_millis() - t > 5000) {
+            LOG("flash: no completion event after 5 s (%d pending)", writes);
+            writes = 0;
+            return;
+        }
+    }
 }
 
 void storage_init(void)
