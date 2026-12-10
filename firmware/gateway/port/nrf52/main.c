@@ -1,5 +1,5 @@
 /*
- * Building gateway, BLE edition, on nRF52832 (S132) + W5500.
+ * Building gateway, BLE edition, on nRF52832 (S132) or nRF52840 (S140) + W5500.
  * Same engine, MQTT client and outbox as the PC build (core/); this file
  * wires them to the SoftDevice (ble_central.c), the W5500 (eth_w5500.c),
  * flash (storage.c) and the serial console (cli.c).
@@ -144,7 +144,7 @@ int main(void)
     nrf_gpio_cfg_output(PIN_LED_LOCKS);
     nrf_gpio_cfg_output(PIN_LED_SETUP);
     console_init();
-    LOG("smart-lock BLE gateway, nRF52832 + W5500");
+    LOG("smart-lock BLE gateway, " BOARD_NAME " + W5500");
 
     APP_ERROR_CHECK(nrf_sdh_enable_request()); /* LF clock for RTC2; FDS writes through the SoftDevice */
     clock_start();

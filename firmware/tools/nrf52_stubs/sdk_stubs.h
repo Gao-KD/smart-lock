@@ -31,6 +31,9 @@ void nrf_gpio_cfg_output(uint32_t pin);
 void nrf_gpio_pin_set(uint32_t pin);
 void nrf_gpio_pin_clear(uint32_t pin);
 void nrf_gpio_pin_write(uint32_t pin, uint32_t value);
+typedef enum { NRF_GPIO_PIN_NOPULL = 0, NRF_GPIO_PIN_PULLDOWN = 1, NRF_GPIO_PIN_PULLUP = 3 } nrf_gpio_pin_pull_t;
+void nrf_gpio_cfg_input(uint32_t pin, nrf_gpio_pin_pull_t pull);
+uint32_t nrf_gpio_pin_read(uint32_t pin);
 void nrf_delay_ms(uint32_t ms);
 
 /* nrf_drv_spi.h */
@@ -89,6 +92,7 @@ ret_code_t fds_record_update(fds_record_desc_t *d, fds_record_t const *r);
 ret_code_t fds_record_delete(fds_record_desc_t *d);
 ret_code_t fds_gc(void);
 ret_code_t fds_stat(fds_stat_t *s);
+ret_code_t fds_file_delete(uint16_t file);
 
 /* nrf_sdh.h / nrf_sdh_ble.h */
 #define NRF_SDH_BLE_CENTRAL_LINK_COUNT 15
@@ -166,18 +170,78 @@ typedef struct {
         struct { uint8_t count; } write_cmd_tx_complete;
     } params;
 } ble_gattc_evt_t;
-typedef struct { uint16_t conn_handle; union { struct { uint16_t client_rx_mtu; } exchange_mtu_request; } params; } ble_gatts_evt_t;
+typedef struct { uint16_t handle; ble_uuid_t uuid; uint8_t op, auth_required; uint16_t offset, len; uint8_t data[1]; } ble_gatts_evt_write_t;
+typedef struct { uint16_t conn_handle; union { struct { uint16_t client_rx_mtu; } exchange_mtu_request; ble_gatts_evt_write_t write; } params; } ble_gatts_evt_t;
 typedef struct { uint16_t evt_id, evt_len; } ble_evt_hdr_t;
 typedef struct { ble_evt_hdr_t header; union { ble_gap_evt_t gap_evt; ble_gattc_evt_t gattc_evt; ble_gatts_evt_t gatts_evt; } evt; } ble_evt_t;
 typedef struct { uint8_t write_op, flags; uint16_t handle, offset, len; uint8_t const *p_value; } ble_gattc_write_params_t;
 typedef struct { uint8_t adv_set_count, periph_role_count, central_role_count, central_sec_count; uint8_t qos_channel_survey_role_available : 1; } ble_gap_cfg_role_count_t;
 typedef struct { uint8_t write_cmd_tx_queue_size; } ble_gattc_conn_cfg_t;
+typedef struct { uint8_t hvn_tx_queue_size; } ble_gatts_conn_cfg_t;
 typedef union {
-    struct { uint8_t conn_cfg_tag; union { ble_gattc_conn_cfg_t gattc_conn_cfg; } params; } conn_cfg;
+    struct { uint8_t conn_cfg_tag; union { ble_gattc_conn_cfg_t gattc_conn_cfg; ble_gatts_conn_cfg_t gatts_conn_cfg; } params; } conn_cfg;
     union { ble_gap_cfg_role_count_t role_count_cfg; } gap_cfg;
 } ble_cfg_t;
 #define BLE_GAP_CFG_ROLE_COUNT 0x40
 #define BLE_CONN_CFG_GATTC 0x22
+#define BLE_CONN_CFG_GATTS 0x23
+/* peripheral side (lock prototype, firmware/lock/port/nrf52) */
+#define BLE_GATTS_EVT_WRITE 0x50
+#define BLE_GAP_ADV_SET_HANDLE_NOT_SET 0xFF
+#define BLE_GAP_ADV_TYPE_CONNECTABLE_SCANNABLE_UNDIRECTED 0x01
+#define BLE_GAP_ADV_FP_ANY 0x00
+#define BLE_GAP_ADV_FP_FILTER_CONNREQ 0x02
+#define BLE_GATTS_SRVC_TYPE_PRIMARY 0x01
+#define BLE_GATTS_VLOC_STACK 0x01
+typedef struct { uint8_t sm : 4; uint8_t lv : 4; } ble_gap_conn_sec_mode_t;
+#define BLE_GAP_CONN_SEC_MODE_SET_OPEN(p) do { (p)->sm = 1; (p)->lv = 1; } while (0)
+#define BLE_GAP_CONN_SEC_MODE_SET_NO_ACCESS(p) do { (p)->sm = 0; (p)->lv = 0; } while (0)
+typedef struct { uint8_t type; uint8_t anonymous : 1; uint8_t include_tx_power : 1; } ble_gap_adv_properties_t;
+typedef struct {
+    ble_gap_adv_properties_t properties;
+    ble_gap_addr_t const *p_peer_addr;
+    uint32_t interval;
+    uint16_t duration;
+    uint8_t max_adv_evts;
+    uint8_t channel_mask[5];
+    uint8_t filter_policy, primary_phy, secondary_phy;
+    uint8_t set_id : 4, scan_req_notification : 1;
+} ble_gap_adv_params_t;
+typedef struct { ble_data_t adv_data, scan_rsp_data; } ble_gap_adv_data_t;
+typedef struct {
+    uint8_t broadcast : 1, read : 1, write_wo_resp : 1, write : 1, notify : 1, indicate : 1, auth_signed_wr : 1;
+} ble_gatt_char_props_t;
+typedef struct { uint8_t reliable_wr : 1, wr_aux : 1; } ble_gatt_char_ext_props_t;
+typedef struct {
+    ble_gap_conn_sec_mode_t read_perm, write_perm;
+    uint8_t vlen : 1, vloc : 2, rd_auth : 1, wr_auth : 1;
+} ble_gatts_attr_md_t;
+typedef struct {
+    ble_gatt_char_props_t char_props;
+    ble_gatt_char_ext_props_t char_ext_props;
+    uint8_t const *p_char_user_desc;
+    uint16_t char_user_desc_max_size, char_user_desc_size;
+    void const *p_char_pf;
+    ble_gatts_attr_md_t const *p_user_desc_md, *p_cccd_md, *p_sccd_md;
+} ble_gatts_char_md_t;
+typedef struct {
+    ble_uuid_t const *p_uuid;
+    ble_gatts_attr_md_t const *p_attr_md;
+    uint16_t init_len, init_offs, max_len;
+    uint8_t *p_value;
+} ble_gatts_attr_t;
+typedef struct { uint16_t value_handle, user_desc_handle, cccd_handle, sccd_handle; } ble_gatts_char_handles_t;
+typedef struct { uint16_t handle; uint8_t type; uint16_t offset; uint16_t *p_len; uint8_t const *p_data; } ble_gatts_hvx_params_t;
+uint32_t sd_ble_gap_adv_set_configure(uint8_t *h, ble_gap_adv_data_t const *d, ble_gap_adv_params_t const *p);
+uint32_t sd_ble_gap_adv_start(uint8_t h, uint8_t tag);
+uint32_t sd_ble_gap_adv_stop(uint8_t h);
+uint32_t sd_ble_gap_whitelist_set(ble_gap_addr_t const *const *addrs, uint8_t len);
+uint32_t sd_ble_gap_device_name_set(ble_gap_conn_sec_mode_t const *m, uint8_t const *name, uint16_t len);
+uint32_t sd_ble_gatts_service_add(uint8_t type, ble_uuid_t const *u, uint16_t *handle);
+uint32_t sd_ble_gatts_characteristic_add(uint16_t svc, ble_gatts_char_md_t const *md, ble_gatts_attr_t const *v,
+                                         ble_gatts_char_handles_t *h);
+uint32_t sd_ble_gatts_hvx(uint16_t conn, ble_gatts_hvx_params_t const *p);
+uint32_t sd_rand_application_vector_get(uint8_t *p, uint8_t len);
 #define BLE_GAP_ADDR_TYPE_PUBLIC 0
 uint32_t sd_ble_gap_addr_set(ble_gap_addr_t const *a);
 uint32_t sd_ble_gap_addr_get(ble_gap_addr_t *a);

@@ -10,9 +10,12 @@
 #include <stdint.h>
 
 #include "eth_w5500.h"
+#include "gw.h"
 
 #define PROV_MAGIC   0x53475731u /* "SGW1" */
-#define CONFIG_MAX   3072u       /* down/gw for GW_MAX_LOCKS locks */
+/* down/gw for GW_MAX_LOCKS locks (~128 B each): 3 KB for 24 (nRF52832),
+ * 3.75 KB for 30 (nRF52840); one FDS record, below the 4 KB virtual page. */
+#define CONFIG_MAX   (128u * GW_MAX_LOCKS)
 
 typedef struct {
     uint32_t  magic;

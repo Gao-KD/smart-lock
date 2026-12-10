@@ -7,3 +7,5 @@ build/
 .idea/
 .sim/
 .blesim/
+# copied from the nRF5 SDK by the nRF52 Makefiles
+firmware/*/port/nrf52/config/*/sdk_config.h
