@@ -2,7 +2,7 @@
 # Compile check of the nRF52 ports: the gateway (firmware/gateway/port/nrf52)
 # and the DK lock prototype (firmware/lock/port/nrf52), for both DKs
 # (PCA10056 = nRF52840, PCA10040 = nRF52832).
-# With the real SDKs:   SDK=/path/nRF5_SDK_17.1.0 IOLIB=/path/ioLibrary_Driver firmware/tools/nrf52_check.sh
+# With the real SDKs:   SDK=/path/nRF5_SDK_17.1.1_8173c8a IOLIB=/path/ioLibrary_Driver firmware/tools/nrf52_check.sh
 #   -> runs the ports' Makefiles (full build, .hex) for both boards.
 # Without them: compiles the ports and the portable code for Cortex-M4 with
 #   arm-none-eabi-gcc against tools/nrf52_stubs (declarations only), which

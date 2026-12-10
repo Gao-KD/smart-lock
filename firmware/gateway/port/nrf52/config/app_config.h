@@ -1,5 +1,5 @@
 /*
- * Overrides of the SDK's sdk_config.h (nRF5 SDK 17.1.0, built with
+ * Overrides of the SDK's sdk_config.h (nRF5 SDK 17.1.x, built with
  * -DUSE_APP_CONFIG). The Makefile copies sdk_config.h from
  * examples/ble_central/ble_app_multilink_central/<board>/<softdevice>/config/
  * (pca10040/s132 or pca10056/s140); everything this firmware depends on is

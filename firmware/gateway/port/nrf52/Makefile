@@ -1,9 +1,9 @@
-# BLE gateway firmware (Nordic DK + W5500), arm-none-eabi-gcc.
+# BLE gateway firmware (Nordic DK + W5500), arm-none-eabi-gcc, nRF5 SDK 17.1.x.
 #
 #   BOARD=pca10056  nRF52840 DK, S140 v7.2.0, 20 links (default)
 #   BOARD=pca10040  nRF52 DK (nRF52832), S132 v7.2.0, 15 links
 #
-#   make SDK=~/nRF5_SDK_17.1.0_ddde560 IOLIB=~/ioLibrary_Driver
+#   make SDK=$HOME/nRF5_SDK_17.1.1_8173c8a IOLIB=$HOME/ioLibrary_Driver
 #   make flash_softdevice        # once per board
 #   make flash                   # the gateway
 #   make erase                   # everything, including provisioning
@@ -12,8 +12,13 @@
 # (nRF52 DK) have the full steps.
 
 BOARD  ?= pca10056
-SDK    ?= $(HOME)/nRF5_SDK_17.1.0_ddde560
+# nRF5 SDK 17.1.x (17.1.0 or 17.1.1: same SoftDevices, same examples). Default:
+# the first ~/nRF5_SDK_17.1.* found. A path given as SDK=~/... reaches make
+# with the ~ unexpanded under zsh, so ~ is expanded here.
+SDK    ?= $(firstword $(wildcard $(HOME)/nRF5_SDK_17.1.*) $(HOME)/nRF5_SDK_17.1.1_8173c8a)
+override SDK := $(patsubst ~/%,$(HOME)/%,$(patsubst ~,$(HOME),$(SDK)))
 IOLIB  ?= $(HOME)/ioLibrary_Driver
+override IOLIB := $(patsubst ~/%,$(HOME)/%,$(patsubst ~,$(HOME),$(IOLIB)))
 CROSS  ?= arm-none-eabi-
 ROOT   := ../../../..
 
@@ -155,8 +160,11 @@ all: check $(SDK_CONFIG) $(TARGET).hex
 	@$(CROSS)size $(TARGET).out
 
 check:
-	@test -d "$(SDK)/components" || { echo "nRF5 SDK 17.1.0 not found: make SDK=/path/to/nRF5_SDK_17.1.0_ddde560"; exit 1; }
-	@test -f "$(IOLIB)/Ethernet/socket.c" || { echo "WIZnet ioLibrary_Driver not found: make IOLIB=/path/to/ioLibrary_Driver"; exit 1; }
+	@test -d "$(SDK)/components" || { echo "nRF5 SDK not found at $(SDK): make SDK=/full/path/to/nRF5_SDK_17.1.x (17.1.0 or 17.1.1)"; exit 1; }
+	@test -f "$(SOFTDEVICE_HEX)" || { echo "$(SD_HEX) not in $(SDK): needs nRF5 SDK 17.1.x"; exit 1; }
+	@test -f "$(SDK_CONFIG_SRC)" || { echo "SDK example config missing: $(SDK_CONFIG_SRC)"; exit 1; }
+	@echo "board $(BOARD), SDK $(SDK)"
+	@test -f "$(IOLIB)/Ethernet/socket.c" || { echo "WIZnet ioLibrary_Driver not found at $(IOLIB): git clone https://github.com/Wiznet/ioLibrary_Driver, then make IOLIB=/full/path"; exit 1; }
 
 $(SDK_CONFIG):
 	mkdir -p $(dir $@)

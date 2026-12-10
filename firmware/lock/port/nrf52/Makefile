@@ -3,7 +3,7 @@
 #   BOARD=pca10056  nRF52840 DK, S140 v7.2.0 (default)
 #   BOARD=pca10040  nRF52 DK (nRF52832), S132 v7.2.0
 #
-#   make SDK=~/nRF5_SDK_17.1.0_ddde560
+#   make SDK=$HOME/nRF5_SDK_17.1.1_8173c8a
 #   make flash_softdevice        # once per board
 #   make flash                   # the lock
 #   make erase                   # everything, including the identity
@@ -12,7 +12,11 @@
 # docs/ble/nrf52840-dk.md has the full steps.
 
 BOARD  ?= pca10056
-SDK    ?= $(HOME)/nRF5_SDK_17.1.0_ddde560
+# nRF5 SDK 17.1.x (17.1.0 or 17.1.1: same SoftDevices, same examples). Default:
+# the first ~/nRF5_SDK_17.1.* found. A path given as SDK=~/... reaches make
+# with the ~ unexpanded under zsh, so ~ is expanded here.
+SDK    ?= $(firstword $(wildcard $(HOME)/nRF5_SDK_17.1.*) $(HOME)/nRF5_SDK_17.1.1_8173c8a)
+override SDK := $(patsubst ~/%,$(HOME)/%,$(patsubst ~,$(HOME),$(SDK)))
 CROSS  ?= arm-none-eabi-
 ROOT   := ../../../..
 LOCK   := $(ROOT)/firmware/lock
@@ -139,7 +143,10 @@ all: check $(SDK_CONFIG) $(TARGET).hex
 	@$(CROSS)size $(TARGET).out
 
 check:
-	@test -d "$(SDK)/components" || { echo "nRF5 SDK 17.1.0 not found: make SDK=/path/to/nRF5_SDK_17.1.0_ddde560"; exit 1; }
+	@test -d "$(SDK)/components" || { echo "nRF5 SDK not found at $(SDK): make SDK=/full/path/to/nRF5_SDK_17.1.x (17.1.0 or 17.1.1)"; exit 1; }
+	@test -f "$(SOFTDEVICE_HEX)" || { echo "$(SD_HEX) not in $(SDK): needs nRF5 SDK 17.1.x"; exit 1; }
+	@test -f "$(SDK_CONFIG_SRC)" || { echo "SDK example config missing: $(SDK_CONFIG_SRC)"; exit 1; }
+	@echo "board $(BOARD), SDK $(SDK)"
 
 $(SDK_CONFIG):
 	mkdir -p $(dir $@)
