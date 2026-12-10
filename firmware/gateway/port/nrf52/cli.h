@@ -1,4 +1,4 @@
-/* Provisioning commands on the serial console (docs/gateway/nrf52-w5500.md). */
+/* Provisioning commands on the serial console (docs/gateway/nrf52840-dk.md). */
 #ifndef CLI_H
 #define CLI_H
 

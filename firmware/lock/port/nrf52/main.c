@@ -10,7 +10,7 @@
  * DK runs from USB), credentials kept in RAM only (as on the reference
  * port), keys typed in or derived from the demo master key.
  *
- * Steps: docs/ble/nrf52840-dk.md.
+ * Steps: docs/ble/dk-lock-prototype.md.
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -495,7 +495,7 @@ void ble_central_init(gw_app_t *a, const uint8_t *addr)
     uint32_t err = nrf_sdh_ble_enable(&ram_start);
     if (err == NRF_ERROR_NO_MEM) {
         /* the SoftDevice wrote the RAM start it needs: move RAM ORIGIN in
-         * gw_nrf52.ld there (docs/gateway/nrf52-w5500.md, "RAM") */
+         * gw_nrf52840.ld / gw_nrf52.ld there (docs/gateway/nrf52840-dk.md, "RAM") */
         LOG("SoftDevice needs app RAM to start at 0x%08lx: edit gw_nrf52.ld", (unsigned long)ram_start);
     }
     APP_ERROR_CHECK(err);
