@@ -252,6 +252,9 @@ static void help(void)
     LOG("at the door:");
     LOG("  card <uid hex> | cardbtn <uid hex> | pin <digits>  (e.g. pin 123456#) | bell");
     LOG("  door open|closed | knob on|off | tamper | mechkey | batt <mV> | status");
+    LOG("modules:");
+    LOG("  motor engage|release      drive the clutch motor once (DRV8833)");
+    LOG("  voice <track> | vol <0-30>  play /MP3/<track>.mp3 on the DFPlayer, set its volume");
 }
 
 static void cli(char *line, uint32_t now)
@@ -364,6 +367,12 @@ static void cli(char *line, uint32_t now)
             hal_nrf52_set_battery((uint16_t)mv);
             lm.batt_due_ms = now; /* check at the next tick */
         }
+    } else if (!strcmp(c, "motor") && argc == 2 && (!strcmp(argv[1], "engage") || !strcmp(argv[1], "release"))) {
+        (void)hal_clutch_drive(!strcmp(argv[1], "engage"));
+    } else if (!strcmp(c, "voice") && argc == 2) {
+        hal_nrf52_voice((uint8_t)strtoul(argv[1], NULL, 10));
+    } else if (!strcmp(c, "vol") && argc == 2) {
+        hal_nrf52_voice_volume((uint8_t)strtoul(argv[1], NULL, 10));
     } else if (!strcmp(c, "status")) {
         status();
     } else {
@@ -411,6 +420,38 @@ static void buttons(uint32_t now)
     }
 }
 
+/* Real door sensor (MC-38 reed to GND, pull-up: low = closed). It takes
+ * over from Button 2 once it has read "closed", so an unwired pin (reads
+ * high = open) changes nothing. */
+static void door_sensor(uint32_t now)
+{
+    static bool seen_closed, last_open;
+    static uint32_t since;
+    bool open = nrf_gpio_pin_read(PIN_DOOR) != 0;
+    if (!seen_closed) {
+        if (open) return;
+        seen_closed = true;
+        last_open = false;
+        LOG("door sensor connected (closed)");
+        if (door_open && started) {
+            door_open = false;
+            lock_main_input(&lm, LOCK_IN_DOOR, false, now);
+        }
+        return;
+    }
+    if (open == last_open || now - since < DEBOUNCE_MS) return;
+    last_open = open;
+    since = now;
+    if (open == door_open) return;
+    door_open = open;
+    LOG("door sensor: %s", open ? "OPEN" : "closed");
+    if (!open) hal_nrf52_voice(VOICE_CLOSED);
+    if (started) {
+        lock_main_input(&lm, LOCK_IN_DOOR, open, now);
+        next_wake = now;
+    }
+}
+
 /* ---------------- main ---------------- */
 
 int main(void)
@@ -418,6 +459,7 @@ int main(void)
     console_init();
     LOG("smart-lock BLE lock prototype, " BOARD_NAME);
     for (int i = 0; i < 4; i++) nrf_gpio_cfg_input(btn_pin[i], NRF_GPIO_PIN_PULLUP);
+    nrf_gpio_cfg_input(PIN_DOOR, NRF_GPIO_PIN_PULLUP);
 
     APP_ERROR_CHECK(nrf_sdh_enable_request()); /* LF clock for RTC2; FDS goes through the SoftDevice */
     hal_nrf52_init();
@@ -442,6 +484,7 @@ int main(void)
             cli(buf, now);
         }
         buttons(now);
+        door_sensor(now);
         if (!started) {
             hal_nrf52_poll(true);
             continue;
