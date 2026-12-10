@@ -129,7 +129,7 @@ static void start_gateway(void)
     if (saved) gw_app_load_config(&app, saved, n, gw_millis()); /* serve the locks before the backhaul is up */
 
     ble_central_init(&app, prov.ble_addr_set ? prov.ble_addr : NULL);
-    if (!eth_init(&prov.net)) LOG("Ethernet: no W5500, running BLE only (commands queue up)");
+    if (!eth_init(&prov.net)) LOG("Ethernet: no W5500 yet, BLE runs on its own; the module is picked up when it answers");
     running = true;
     int locks = 0;
     for (unsigned i = 0; i < GW_MAX_LOCKS; i++) locks += app.gw.locks[i].used;

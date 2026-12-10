@@ -111,8 +111,13 @@ static void status(gw_app_t *a)
         (unsigned long)s->rejected);
     uint8_t me[6], type;
     ble_central_addr(me, &type);
-    LOG("BLE address %02x:%02x:%02x:%02x:%02x:%02x, IP %u.%u.%u.%u", me[5], me[4], me[3], me[2], me[1], me[0],
-        eth_ip()[0], eth_ip()[1], eth_ip()[2], eth_ip()[3]);
+    if (eth_present()) {
+        LOG("BLE address %02x:%02x:%02x:%02x:%02x:%02x, IP %u.%u.%u.%u", me[5], me[4], me[3], me[2], me[1], me[0],
+            eth_ip()[0], eth_ip()[1], eth_ip()[2], eth_ip()[3]);
+    } else {
+        LOG("BLE address %02x:%02x:%02x:%02x:%02x:%02x, Ethernet: no W5500 (probing every 5 s)", me[5], me[4],
+            me[3], me[2], me[1], me[0]);
+    }
     int64_t t = a->gw.ops.unix_ms(a->gw.ops.ctx);
     LOG("clock %s, up %lu s", t ? "set (SNTP)" : "unknown: no lock is connected until SNTP answers",
         (unsigned long)(gw_millis() / 1000));
