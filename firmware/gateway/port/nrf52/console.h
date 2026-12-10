@@ -9,6 +9,10 @@
 
 void console_init(void);
 void console_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* Fault path: print one line by driving UARTE0 directly and wait until it
+ * is out. Works with interrupts blocked (HardFault, SoftDevice assert),
+ * where console_printf's interrupt-driven FIFO would never drain. */
+void console_panic(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* A complete input line (without CR/LF), or NULL. */
 const char *console_line(void);
 
