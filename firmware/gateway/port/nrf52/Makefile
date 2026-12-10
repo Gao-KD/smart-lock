@@ -82,6 +82,7 @@ SDK_SRC := \
   $(SDK)/components/libraries/util/app_util_platform.c \
   $(SDK)/components/libraries/util/nrf_assert.c \
   $(SDK)/components/libraries/atomic/nrf_atomic.c \
+  $(SDK)/components/libraries/atomic_fifo/nrf_atfifo.c \
   $(SDK)/components/libraries/crc16/crc16.c \
   $(SDK)/components/libraries/fds/fds.c \
   $(SDK)/components/libraries/fstorage/nrf_fstorage.c \
@@ -98,6 +99,7 @@ SDK_SRC := \
   $(SDK)/modules/nrfx/drivers/src/nrfx_spim.c \
   $(SDK)/modules/nrfx/drivers/src/nrfx_uart.c \
   $(SDK)/modules/nrfx/drivers/src/nrfx_uarte.c \
+  $(SDK)/modules/nrfx/drivers/src/prs/nrfx_prs.c \
   $(SDK)/modules/nrfx/soc/nrfx_atomic.c
 
 IOLIB_SRC := \
@@ -116,6 +118,13 @@ INC := \
   $(SDK)/components/softdevice/common \
   $(SDK)/components/libraries/util \
   $(SDK)/components/libraries/atomic \
+  $(SDK)/components/libraries/atomic_fifo \
+  $(SDK)/components/libraries/atomic_flags \
+  $(SDK)/components/libraries/balloc \
+  $(SDK)/components/libraries/memobj \
+  $(SDK)/components/libraries/ringbuf \
+  $(SDK)/components/libraries/mutex \
+  $(SDK)/components/libraries/sortlist \
   $(SDK)/components/libraries/crc16 \
   $(SDK)/components/libraries/fds \
   $(SDK)/components/libraries/fstorage \
@@ -126,6 +135,7 @@ INC := \
   $(SDK)/components/libraries/strerror \
   $(SDK)/components/libraries/log \
   $(SDK)/components/libraries/log/src \
+  $(SDK)/external/fprintf \
   $(SDK)/components/toolchain/cmsis/include \
   $(SDK)/components/boards \
   $(SDK)/integration/nrfx \
@@ -134,6 +144,7 @@ INC := \
   $(SDK)/modules/nrfx/hal \
   $(SDK)/modules/nrfx/mdk \
   $(SDK)/modules/nrfx/drivers/include \
+  $(SDK)/modules/nrfx/drivers/src/prs \
   $(SDK)/modules/nrfx/soc
 
 DEFS := $(CHIP_DEFS) -DSOFTDEVICE_PRESENT -DNRF_SD_BLE_API_VERSION=7 \
