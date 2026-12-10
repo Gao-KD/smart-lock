@@ -1,0 +1,81 @@
+/*
+ * Overrides of the SDK's sdk_config.h for the DK lock prototype (nRF5 SDK
+ * 17.1.0, built with -DUSE_APP_CONFIG). The Makefile copies sdk_config.h
+ * from examples/ble_peripheral/ble_app_uart/<board>/<softdevice>/config/
+ * (pca10056/s140 or pca10040/s132); everything this firmware depends on is
+ * set here.
+ */
+#ifndef APP_CONFIG_H
+#define APP_CONFIG_H
+
+#define NRF_LOG_ENABLED 0 /* the firmware prints on its own console */
+
+/* ---- SoftDevice: peripheral only, gateway + phone ---- */
+#define NRF_SDH_ENABLED 1
+#define NRF_SDH_BLE_ENABLED 1
+#define NRF_SDH_SOC_ENABLED 1
+#define NRF_SDH_DISPATCH_MODEL 2 /* polled from the main loop */
+#define NRF_SDH_CLOCK_LF_SRC 1   /* 32.768 kHz crystal (on both DKs) */
+#define NRF_SDH_CLOCK_LF_RC_CTIV 0
+#define NRF_SDH_CLOCK_LF_RC_TEMP_CTIV 0
+#define NRF_SDH_CLOCK_LF_ACCURACY 7 /* 20 ppm */
+#define NRF_SDH_BLE_PERIPHERAL_LINK_COUNT 2
+#define NRF_SDH_BLE_CENTRAL_LINK_COUNT 0
+#define NRF_SDH_BLE_TOTAL_LINK_COUNT 2
+#define NRF_SDH_BLE_GAP_EVENT_LENGTH 6
+#define NRF_SDH_BLE_GATT_MAX_MTU_SIZE 247
+#define NRF_SDH_BLE_GAP_DATA_LENGTH 251
+#define NRF_SDH_BLE_GATTS_ATTR_TAB_SIZE 1408
+#define NRF_SDH_BLE_VS_UUID_COUNT 1
+#define NRF_SDH_BLE_SERVICE_CHANGED 0
+#define NRF_SDH_BLE_OBSERVER_PRIO_LEVELS 4
+#define NRF_SDH_BLE_STACK_OBSERVER_PRIO 0
+#define NRF_SDH_SOC_OBSERVER_PRIO_LEVELS 2
+#define NRF_SDH_SOC_STACK_OBSERVER_PRIO 0
+#define NRF_SDH_REQ_OBSERVER_PRIO_LEVELS 2
+#define NRF_SDH_STATE_OBSERVER_PRIO_LEVELS 2
+#define NRF_SDH_STACK_OBSERVER_PRIO_LEVELS 2
+#define CLOCK_CONFIG_STATE_OBSERVER_PRIO 0
+#define POWER_CONFIG_STATE_OBSERVER_PRIO 0
+#define RNG_CONFIG_STATE_OBSERVER_PRIO 0
+
+/* ---- flash: FDS over the SoftDevice ---- */
+#define FDS_ENABLED 1
+#define FDS_VIRTUAL_PAGES 3
+#define FDS_VIRTUAL_PAGE_SIZE 1024
+#define FDS_VIRTUAL_PAGES_RESERVED 0
+#define FDS_BACKEND 2 /* NRF_FSTORAGE_SD */
+#define FDS_OP_QUEUE_SIZE 4
+#define FDS_CRC_CHECK_ON_READ 1
+#define FDS_CRC_CHECK_ON_WRITE 0
+#define FDS_MAX_USERS 2
+#define NRF_FSTORAGE_ENABLED 1
+#define NRF_FSTORAGE_PARAM_CHECK_DISABLED 0
+#define NRF_FSTORAGE_SD_QUEUE_SIZE 4
+#define NRF_FSTORAGE_SD_MAX_RETRIES 8
+#define NRF_FSTORAGE_SD_MAX_WRITE_SIZE 4096
+#define CRC16_ENABLED 1
+
+/* ---- UART0: console on the DK's virtual COM port ---- */
+#define UART_ENABLED 1
+#define UART0_ENABLED 1
+#define UART_EASY_DMA_SUPPORT 1
+#define UART_LEGACY_SUPPORT 1
+#define UART0_CONFIG_USE_EASY_DMA 1
+#define UART_DEFAULT_CONFIG_IRQ_PRIORITY 6
+#define NRFX_UARTE_ENABLED 1
+#define NRFX_UARTE0_ENABLED 1
+#define NRFX_UART_ENABLED 1
+#define NRFX_UART0_ENABLED 1
+#define APP_UART_ENABLED 1
+#define APP_UART_DRIVER_INSTANCE 0
+#define APP_FIFO_ENABLED 1
+#define SPI_ENABLED 0
+#define NRFX_SPIM_ENABLED 0
+
+#define NRF_STRERROR_ENABLED 1
+#define NRF_SECTION_ITER_ENABLED 1
+#define APP_TIMER_ENABLED 0 /* the firmware reads RTC2 itself */
+#define BSP_BTN_BLE_ENABLED 0
+
+#endif

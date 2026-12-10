@@ -1,24 +1,57 @@
-# nRF52832 gateway firmware (nRF52 DK PCA10040 + W5500), arm-none-eabi-gcc.
+# BLE gateway firmware (Nordic DK + W5500), arm-none-eabi-gcc.
+#
+#   BOARD=pca10056  nRF52840 DK, S140 v7.2.0, 20 links (default)
+#   BOARD=pca10040  nRF52 DK (nRF52832), S132 v7.2.0, 15 links
 #
 #   make SDK=~/nRF5_SDK_17.1.0_ddde560 IOLIB=~/ioLibrary_Driver
-#   make flash_softdevice        # once per board: S132 v7.2.0
+#   make flash_softdevice        # once per board
 #   make flash                   # the gateway
 #   make erase                   # everything, including provisioning
 #
-# docs/gateway/nrf52-w5500.md has the full steps.
+# docs/gateway/nrf52840-dk.md (nRF52840 DK) and docs/gateway/nrf52-w5500.md
+# (nRF52 DK) have the full steps.
 
+BOARD  ?= pca10056
 SDK    ?= $(HOME)/nRF5_SDK_17.1.0_ddde560
-# BLE links (locks connected at once). 15 fits the 64 KB RAM with margin;
-# see docs/gateway/nrf52-w5500.md before raising it.
-LINKS  ?= 15
 IOLIB  ?= $(HOME)/ioLibrary_Driver
 CROSS  ?= arm-none-eabi-
 ROOT   := ../../../..
-OUT    := build
-TARGET := $(OUT)/smartlock_gw_nrf52
 
-SOFTDEVICE_HEX := $(SDK)/components/softdevice/s132/hex/s132_nrf52_7.2.0_softdevice.hex
-SDK_CONFIG_SRC := $(SDK)/examples/ble_central/ble_app_multilink_central/pca10040/s132/config/sdk_config.h
+ifeq ($(BOARD),pca10056)
+# nRF52840: 256 KB RAM. 20 is the S140 maximum; 30 list entries = 13
+# primaries + 7 taken over from a neighbour + spare backups.
+LINKS     ?= 20
+MAX_LOCKS ?= 30
+OUTBOX    ?= 16384
+SD        := s140
+SD_HEX    := s140_nrf52_7.2.0_softdevice.hex
+CHIP_DEFS := -DNRF52840_XXAA -DBOARD_PCA10056 -DS140
+STARTUP   := gcc_startup_nrf52840.S
+SYSTEM    := system_nrf52840.c
+LDSCRIPT  := gw_nrf52840.ld
+else ifeq ($(BOARD),pca10040)
+# nRF52832: 64 KB RAM. 15 links fit with margin; see
+# docs/gateway/nrf52-w5500.md before raising it.
+LINKS     ?= 15
+MAX_LOCKS ?= 24
+OUTBOX    ?= 4096
+SD        := s132
+SD_HEX    := s132_nrf52_7.2.0_softdevice.hex
+CHIP_DEFS := -DNRF52 -DNRF52832_XXAA -DNRF52_PAN_74 -DBOARD_PCA10040 -DS132
+STARTUP   := gcc_startup_nrf52.S
+SYSTEM    := system_nrf52.c
+LDSCRIPT  := gw_nrf52.ld
+else
+$(error BOARD must be pca10056 (nRF52840 DK) or pca10040 (nRF52 DK))
+endif
+KEYS   := $(shell expr $(MAX_LOCKS) + 4)
+
+OUT    := build/$(BOARD)
+TARGET := $(OUT)/smartlock_gw_$(BOARD)
+
+SOFTDEVICE_HEX := $(SDK)/components/softdevice/$(SD)/hex/$(SD_HEX)
+SDK_CONFIG_SRC := $(SDK)/examples/ble_central/ble_app_multilink_central/$(BOARD)/$(SD)/config/sdk_config.h
+SDK_CONFIG     := config/$(BOARD)/sdk_config.h
 
 APP_SRC := \
   main.c ble_central.c eth_w5500.c storage.c cli.c console.c \
@@ -36,8 +69,8 @@ APP_SRC := \
   $(ROOT)/common/slp/port/host/crypto_host.c
 
 SDK_SRC := \
-  $(SDK)/modules/nrfx/mdk/gcc_startup_nrf52.S \
-  $(SDK)/modules/nrfx/mdk/system_nrf52.c \
+  $(SDK)/modules/nrfx/mdk/$(STARTUP) \
+  $(SDK)/modules/nrfx/mdk/$(SYSTEM) \
   $(SDK)/components/libraries/util/app_error.c \
   $(SDK)/components/libraries/util/app_error_handler_gcc.c \
   $(SDK)/components/libraries/util/app_error_weak.c \
@@ -69,12 +102,12 @@ IOLIB_SRC := \
   $(IOLIB)/Internet/DHCP/dhcp.c
 
 INC := \
-  . config \
+  . config/$(BOARD) config \
   $(ROOT)/firmware/gateway/core \
   $(ROOT)/common/slp/include \
   $(IOLIB)/Ethernet $(IOLIB)/Ethernet/W5500 $(IOLIB)/Internet/DHCP \
-  $(SDK)/components/softdevice/s132/headers \
-  $(SDK)/components/softdevice/s132/headers/nrf52 \
+  $(SDK)/components/softdevice/$(SD)/headers \
+  $(SDK)/components/softdevice/$(SD)/headers/nrf52 \
   $(SDK)/components/softdevice/common \
   $(SDK)/components/libraries/util \
   $(SDK)/components/libraries/atomic \
@@ -98,17 +131,18 @@ INC := \
   $(SDK)/modules/nrfx/drivers/include \
   $(SDK)/modules/nrfx/soc
 
-DEFS := -DNRF52832_XXAA -DNRF52 -DNRF52_PAN_74 -DS132 -DSOFTDEVICE_PRESENT -DNRF_SD_BLE_API_VERSION=7 \
+DEFS := $(CHIP_DEFS) -DSOFTDEVICE_PRESENT -DNRF_SD_BLE_API_VERSION=7 \
   -DBLE_STACK_SUPPORT_REQD -DFLOAT_ABI_HARD -DCONFIG_GPIO_AS_PINRESET -DUSE_APP_CONFIG \
   -D__STACK_SIZE=4096 -D__HEAP_SIZE=1024 \
   -D_WIZCHIP_=W5500 \
-  -DGW_MAX_CONNS=$(LINKS) -DSLP_HOST_MAX_KEYS=28 -DSLP_HOST_SESSION_KEYS=2 -DGW_OUTBOX_BYTES=4096
+  -DGW_MAX_CONNS=$(LINKS) -DGW_MAX_LOCKS=$(MAX_LOCKS)u -DSLP_HOST_MAX_KEYS=$(KEYS) -DSLP_HOST_SESSION_KEYS=2 \
+  -DGW_OUTBOX_BYTES=$(OUTBOX)
 
 CPU    := -mcpu=cortex-m4 -mthumb -mabi=aapcs -mfloat-abi=hard -mfpu=fpv4-sp-d16
 CFLAGS := $(CPU) $(DEFS) -std=gnu99 -Os -g3 -Wall -ffunction-sections -fdata-sections -fno-strict-aliasing \
   -fno-builtin -fshort-enums $(addprefix -I,$(INC))
 ASFLAGS := $(CPU) $(DEFS) -g3
-LDFLAGS := $(CPU) -L$(SDK)/modules/nrfx/mdk -Tgw_nrf52.ld -Wl,--gc-sections -Wl,-Map=$(TARGET).map \
+LDFLAGS := $(CPU) -L$(SDK)/modules/nrfx/mdk -T$(LDSCRIPT) -Wl,--gc-sections -Wl,-Map=$(TARGET).map \
   --specs=nano.specs
 
 SRC  := $(APP_SRC) $(SDK_SRC) $(IOLIB_SRC)
@@ -117,17 +151,18 @@ vpath %.c $(sort $(dir $(SRC)))
 vpath %.S $(sort $(dir $(SRC)))
 
 .PHONY: all clean flash flash_softdevice erase check
-all: check config/sdk_config.h $(TARGET).hex
+all: check $(SDK_CONFIG) $(TARGET).hex
 	@$(CROSS)size $(TARGET).out
 
 check:
 	@test -d "$(SDK)/components" || { echo "nRF5 SDK 17.1.0 not found: make SDK=/path/to/nRF5_SDK_17.1.0_ddde560"; exit 1; }
 	@test -f "$(IOLIB)/Ethernet/socket.c" || { echo "WIZnet ioLibrary_Driver not found: make IOLIB=/path/to/ioLibrary_Driver"; exit 1; }
 
-config/sdk_config.h:
+$(SDK_CONFIG):
+	mkdir -p $(dir $@)
 	cp "$(SDK_CONFIG_SRC)" $@
 
-$(OUT)/obj/%.o: %.c config/sdk_config.h | $(OUT)/obj
+$(OUT)/obj/%.o: %.c $(SDK_CONFIG) | $(OUT)/obj
 	$(CROSS)gcc $(CFLAGS) -c $< -o $@
 
 $(OUT)/obj/%.o: %.S | $(OUT)/obj
@@ -136,7 +171,7 @@ $(OUT)/obj/%.o: %.S | $(OUT)/obj
 $(OUT)/obj:
 	mkdir -p $@
 
-$(TARGET).out: $(OBJ) gw_nrf52.ld
+$(TARGET).out: $(OBJ) $(LDSCRIPT)
 	$(CROSS)gcc $(LDFLAGS) $(OBJ) -lc -lnosys -lm -o $@
 
 $(TARGET).hex: $(TARGET).out
@@ -155,3 +190,17 @@ erase:
 
 clean:
 	rm -rf $(OUT)
+
+# Same with nrfutil (nRF Util, which replaces nrfjprog / nRF Command Line
+# Tools): `nrfutil install device` once.
+NRFUTIL_PROG := nrfutil device program --options chip_erase_mode=ERASE_RANGES_TOUCHED_BY_FIRMWARE,verify=VERIFY_READ
+.PHONY: nrfutil_flash nrfutil_flash_softdevice nrfutil_erase
+nrfutil_flash: $(TARGET).hex
+	$(NRFUTIL_PROG) --firmware $<
+	nrfutil device reset
+
+nrfutil_flash_softdevice:
+	$(NRFUTIL_PROG) --firmware "$(SOFTDEVICE_HEX)"
+
+nrfutil_erase:
+	nrfutil device erase --all

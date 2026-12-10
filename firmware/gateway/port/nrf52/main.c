@@ -1,5 +1,5 @@
 /*
- * Building gateway, BLE edition, on nRF52832 (S132) + W5500.
+ * Building gateway, BLE edition, on nRF52832 (S132) or nRF52840 (S140) + W5500.
  * Same engine, MQTT client and outbox as the PC build (core/); this file
  * wires them to the SoftDevice (ble_central.c), the W5500 (eth_w5500.c),
  * flash (storage.c) and the serial console (cli.c).
@@ -129,7 +129,7 @@ static void start_gateway(void)
     if (saved) gw_app_load_config(&app, saved, n, gw_millis()); /* serve the locks before the backhaul is up */
 
     ble_central_init(&app, prov.ble_addr_set ? prov.ble_addr : NULL);
-    if (!eth_init(&prov.net)) LOG("Ethernet: no W5500, running BLE only (commands queue up)");
+    if (!eth_init(&prov.net)) LOG("Ethernet: no W5500 yet, BLE runs on its own; the module is picked up when it answers");
     running = true;
     int locks = 0;
     for (unsigned i = 0; i < GW_MAX_LOCKS; i++) locks += app.gw.locks[i].used;
@@ -144,7 +144,7 @@ int main(void)
     nrf_gpio_cfg_output(PIN_LED_LOCKS);
     nrf_gpio_cfg_output(PIN_LED_SETUP);
     console_init();
-    LOG("smart-lock BLE gateway, nRF52832 + W5500");
+    LOG("smart-lock BLE gateway, " BOARD_NAME " + W5500");
 
     APP_ERROR_CHECK(nrf_sdh_enable_request()); /* LF clock for RTC2; FDS writes through the SoftDevice */
     clock_start();

@@ -33,6 +33,13 @@ static uint16_t tcp_port = TCP_LOCAL_PORT;
 static int64_t  unix_at_sync;     /* Unix ms at sync_ms, 0 = unknown */
 static uint32_t sync_ms, sntp_sent_ms, sntp_next_ms;
 static bool     sntp_open;
+/* W5500 answered (VERSIONR 0x04) and is set up. Until then nothing below
+ * touches its registers: ioLibrary busy-waits on command registers, which
+ * on an empty bus (no module, wiring wrong) would hang until the watchdog. */
+static bool     present;
+static bool     spi_ready;
+static uint32_t probe_at;
+#define PROBE_EVERY_MS 5000u
 
 extern uint32_t gw_millis(void);
 
@@ -90,9 +97,9 @@ static void mac_from_ficr(uint8_t mac[6])
     mac[5] = (uint8_t)a;
 }
 
-bool eth_init(const eth_cfg_t *c)
+/* Reset pulse, VERSIONR check, socket buffers and address. */
+static bool probe(bool verbose)
 {
-    cfg = *c;
     nrf_gpio_cfg_output(PIN_ETH_CS);
     cs_desel();
     nrf_gpio_cfg_output(PIN_ETH_RST);
@@ -109,13 +116,19 @@ bool eth_init(const eth_cfg_t *c)
     sc.frequency = NRF_DRV_SPI_FREQ_8M;
     sc.mode = NRF_DRV_SPI_MODE_0;
     sc.bit_order = NRF_DRV_SPI_BIT_ORDER_MSB_FIRST;
-    APP_ERROR_CHECK(nrf_drv_spi_init(&spi, &sc, NULL, NULL));
-
-    reg_wizchip_cs_cbfunc(cs_sel, cs_desel);
-    reg_wizchip_spi_cbfunc(spi_rb, spi_wb);
-    reg_wizchip_spiburst_cbfunc(spi_rburst, spi_wburst);
-    if (getVERSIONR() != 0x04) {
-        LOG("W5500 not found (VERSIONR 0x%02x): check SPI wiring and 3V3", (unsigned)getVERSIONR());
+    if (!spi_ready) {
+        APP_ERROR_CHECK(nrf_drv_spi_init(&spi, &sc, NULL, NULL));
+        reg_wizchip_cs_cbfunc(cs_sel, cs_desel);
+        reg_wizchip_spi_cbfunc(spi_rb, spi_wb);
+        reg_wizchip_spiburst_cbfunc(spi_rburst, spi_wburst);
+        spi_ready = true;
+    }
+    uint8_t ver = getVERSIONR();
+    if (ver != 0x04) {
+        if (verbose) {
+            LOG("W5500 not found (VERSIONR 0x%02x): check SPI wiring and 3V3; retrying every %u s", (unsigned)ver,
+                (unsigned)(PROBE_EVERY_MS / 1000u));
+        }
         return false;
     }
     /* socket buffers in KB: MQTT gets the room (down/cmd batches) */
@@ -140,16 +153,27 @@ bool eth_init(const eth_cfg_t *c)
     }
     LOG("W5500 up, MAC %02x:%02x:%02x:%02x:%02x:%02x", (unsigned)ni.mac[0], (unsigned)ni.mac[1],
         (unsigned)ni.mac[2], (unsigned)ni.mac[3], (unsigned)ni.mac[4], (unsigned)ni.mac[5]);
+    present = true;
     return true;
 }
 
+bool eth_init(const eth_cfg_t *c)
+{
+    cfg = *c;
+    present = ip_ok = link_ok = tcp_open = tcp_connecting = sntp_open = false;
+    probe_at = gw_millis() + PROBE_EVERY_MS;
+    return probe(true);
+}
+
+bool eth_present(void) { return present; }
+
 void eth_second(void)
 {
-    if (cfg.dhcp) DHCP_time_handler();
+    if (present && cfg.dhcp) DHCP_time_handler();
 }
 
 bool eth_link_up(void) { return link_ok; }
-bool eth_ip_ready(void) { return link_ok && ip_ok; }
+bool eth_ip_ready(void) { return present && link_ok && ip_ok; }
 
 const uint8_t *eth_ip(void)
 {
@@ -176,6 +200,10 @@ void eth_tcp_open(uint32_t now)
 
 void eth_tcp_close(void)
 {
+    if (!present) {
+        tcp_open = tcp_connecting = false;
+        return;
+    }
     if (tcp_open) (void)disconnect(SOCK_MQTT);
     close(SOCK_MQTT);
     tcp_open = tcp_connecting = false;
@@ -185,6 +213,7 @@ bool eth_tcp_is_open(void) { return tcp_open; }
 
 int eth_tcp_send(const uint8_t *d, size_t n)
 {
+    if (!present) return -1;
     uint32_t t0 = gw_millis();
     while (n) {
         if (getSn_SR(SOCK_MQTT) != SOCK_ESTABLISHED) return -1;
@@ -201,7 +230,7 @@ int eth_tcp_send(const uint8_t *d, size_t n)
 
 int eth_tcp_recv(uint8_t *d, size_t cap)
 {
-    if (!tcp_open) return 0;
+    if (!present || !tcp_open) return 0;
     uint16_t avail = getSn_RX_RSR(SOCK_MQTT);
     if (!avail) return 0;
     int32_t r = recv(SOCK_MQTT, d, (uint16_t)(avail < cap ? avail : cap));
@@ -250,6 +279,15 @@ static void sntp_poll(uint32_t now)
 
 eth_tcp_evt_t eth_poll(uint32_t now)
 {
+    if (!present) {
+        /* module missing or not wired yet: look again now and then (the
+         * reset pulse takes ~60 ms, BLE keeps running around it) */
+        if ((int32_t)(now - probe_at) >= 0) {
+            probe_at = now + PROBE_EVERY_MS;
+            if (probe(false)) LOG("Ethernet: W5500 found");
+        }
+        return ETH_TCP_NONE;
+    }
     bool link = wizphy_getphylink() == PHY_LINK_ON;
     if (link != link_ok) {
         link_ok = link;

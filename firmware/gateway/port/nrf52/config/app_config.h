@@ -1,8 +1,9 @@
 /*
  * Overrides of the SDK's sdk_config.h (nRF5 SDK 17.1.0, built with
  * -DUSE_APP_CONFIG). The Makefile copies sdk_config.h from
- * examples/ble_central/ble_app_multilink_central/pca10040/s132/config/;
- * everything this firmware depends on is set here.
+ * examples/ble_central/ble_app_multilink_central/<board>/<softdevice>/config/
+ * (pca10040/s132 or pca10056/s140); everything this firmware depends on is
+ * set here, the same for both chips unless marked.
  */
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
@@ -10,7 +11,7 @@
 /* No nrf_log: the firmware prints on its own console (console.c). */
 #define NRF_LOG_ENABLED 0
 
-/* ---- SoftDevice S132 v7.2.0: central only, GW_MAX_CONNS (15) links ---- */
+/* ---- SoftDevice S132/S140 v7.2.0: central only, GW_MAX_CONNS links (15 on nRF52832, 20 on nRF52840) ---- */
 #define NRF_SDH_ENABLED 1
 #define NRF_SDH_BLE_ENABLED 1
 #define NRF_SDH_SOC_ENABLED 1
@@ -25,7 +26,7 @@
 #endif
 #define NRF_SDH_BLE_CENTRAL_LINK_COUNT GW_MAX_CONNS /* Makefile LINKS */
 #define NRF_SDH_BLE_TOTAL_LINK_COUNT GW_MAX_CONNS
-#define NRF_SDH_BLE_GAP_EVENT_LENGTH 3      /* 3.75 ms per link per interval: 15 x 3.75 < 100 ms */
+#define NRF_SDH_BLE_GAP_EVENT_LENGTH 3      /* 3.75 ms per link per interval: 20 x 3.75 = 75 < 100 ms */
 #define NRF_SDH_BLE_GATT_MAX_MTU_SIZE 131   /* one SLP frame (<= 127 B) per GATT value */
 #define NRF_SDH_BLE_GAP_DATA_LENGTH 135
 #define NRF_SDH_BLE_GATTS_ATTR_TAB_SIZE 248 /* minimum: the gateway has no GATT server of its own */
@@ -44,7 +45,11 @@
 
 /* ---- flash: FDS over the SoftDevice ---- */
 #define FDS_ENABLED 1
+#if defined(NRF52840_XXAA)
+#define FDS_VIRTUAL_PAGES 4 /* 3 data + swap: a 3.75 KB lock list can be rewritten next to the others */
+#else
 #define FDS_VIRTUAL_PAGES 3
+#endif
 #define FDS_VIRTUAL_PAGE_SIZE 1024 /* words: 4 KB, holds a 3 KB lock list */
 #define FDS_VIRTUAL_PAGES_RESERVED 0
 #define FDS_BACKEND 2 /* NRF_FSTORAGE_SD */

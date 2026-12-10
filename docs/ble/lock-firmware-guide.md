@@ -469,7 +469,8 @@ DATA 整帧  2a0003e5b1020100000132ac3d29746244d51cb388a13e07a4530637a993610532f
 | 设备 | 说明 |
 | --- | --- |
 | 门锁主板（或开发板） | 你的固件，先用第 3 节的演示 EUI 和演示密钥 |
-| 蓝牙网关 | nRF52832 DK + W5500 以太网模块（我们提供固件，接线和烧录见 [../gateway/nrf52-w5500.md](../gateway/nrf52-w5500.md)） |
+| 蓝牙网关 | nRF52840 DK 或 nRF52832 DK + W5500 以太网模块（我们提供固件，见 [nrf52840-dk.md](nrf52840-dk.md) / [../gateway/nrf52-w5500.md](../gateway/nrf52-w5500.md)） |
+| 对照门锁（建议） | 另一块 nRF52840 DK 烧门锁原型固件（同一份门锁逻辑，按键/串口模拟刷卡和键盘），先确认网关和平台都通，再换上你的锁，见 [nrf52840-dk.md](nrf52840-dk.md) 第 6 节 |
 | 电脑 | 运行演示平台（`scripts/blesim.sh` 里的 platform 进程，带 MQTT broker 和 Web 控制台） |
 | 抓包（建议） | nRF52840 Dongle + nRF Sniffer for Bluetooth LE + Wireshark |
 
@@ -505,6 +506,7 @@ DATA 整帧  2a0003e5b1020100000132ac3d29746244d51cb388a13e07a4530637a993610532f
 | `firmware/lock/app/lock_app.[ch]` | 门锁业务：凭证库、开门判定、告警、日志、指令执行 |
 | `firmware/lock/app/lock_main_ble.[ch]` | 主循环：读卡、键盘、电池、手机窗口 |
 | `firmware/lock/hal/hal.h` | 硬件抽象：电机、门磁、蜂鸣器、NVM、时间、电池 |
+| `firmware/lock/port/nrf52/` | Nordic DK 门锁原型：`ble_periph.c`（SoftDevice S140/S132 外设、GATT 表、白名单广播 ↔ ble_node）、`hal_nrf52.c`（FDS、RTC、LED）。换 nRF52 系列芯片做门锁时可以直接参考 |
 | `firmware/lock/port/efr32/` | EFR32FG28 适配：`app_ble.c`（蓝牙协议栈事件 ↔ ble_node）、`gatt_configuration.btconf`、`hal_efr32.c`、`periph_efr32.c`、`board.h`（引脚） |
 | `firmware/lock/drivers/` | FM17550 读卡（MFRC522 兼容）、触摸键盘 |
 | `firmware/lock/tests/` | 单元测试，`ctest` 运行 |
