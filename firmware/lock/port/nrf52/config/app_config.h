@@ -1,6 +1,6 @@
 /*
  * Overrides of the SDK's sdk_config.h for the DK lock prototype (nRF5 SDK
- * 17.1.0, built with -DUSE_APP_CONFIG). The Makefile copies sdk_config.h
+ * 17.1.x, built with -DUSE_APP_CONFIG). The Makefile copies sdk_config.h
  * from examples/ble_peripheral/ble_app_uart/<board>/<softdevice>/config/
  * (pca10056/s140 or pca10040/s132); everything this firmware depends on is
  * set here.
