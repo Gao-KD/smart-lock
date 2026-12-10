@@ -46,5 +46,6 @@ uint32_t storage_fc_boot(void);
 void storage_fc_check(uint32_t fc);
 /* true while a flash write is in progress */
 bool storage_busy(void);
+void storage_report(void); /* FDS statistics on the console */
 
 #endif

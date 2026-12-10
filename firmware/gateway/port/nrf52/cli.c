@@ -13,6 +13,7 @@
  *   maxconns <1..15>
  *   save                         store and reboot
  *   erase                        forget provisioning and the lock list
+ *   flash                        FDS statistics (records, pages, corruption)
  *   reboot
  */
 #include "cli.h"
@@ -202,7 +203,8 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
         storage_config_erase();
         LOG("erased, rebooting");
         reboot();
-    } else if (!strcmp(c, "reboot")) reboot();
+    } else if (!strcmp(c, "flash")) storage_report();
+    else if (!strcmp(c, "reboot")) reboot();
     else ok = false;
-    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase reboot)", c);
+    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase flash reboot)", c);
 }
