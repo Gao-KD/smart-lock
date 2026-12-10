@@ -59,7 +59,7 @@ SDK_CONFIG_SRC := $(SDK)/examples/ble_central/ble_app_multilink_central/$(BOARD)
 SDK_CONFIG     := config/$(BOARD)/sdk_config.h
 
 APP_SRC := \
-  main.c ble_central.c eth_w5500.c storage.c cli.c console.c \
+  main.c ble_central.c eth_w5500.c storage.c cli.c console.c syscalls.c \
   $(ROOT)/firmware/gateway/core/gw.c \
   $(ROOT)/firmware/gateway/core/gw_app.c \
   $(ROOT)/firmware/gateway/core/gw_json.c \
@@ -181,8 +181,12 @@ $(SDK_CONFIG):
 	mkdir -p $(dir $@)
 	cp "$(SDK_CONFIG_SRC)" $@
 
-$(OUT)/obj/%.o: %.c $(SDK_CONFIG) | $(OUT)/obj
-	$(CROSS)gcc $(CFLAGS) -c $< -o $@
+# Objects also depend on the config and this Makefile (a changed
+# app_config.h must rebuild the SDK drivers), plus the headers gcc lists.
+$(OUT)/obj/%.o: %.c $(SDK_CONFIG) config/app_config.h Makefile | $(OUT)/obj
+	$(CROSS)gcc $(CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(OBJ:.o=.d)
 
 $(OUT)/obj/%.o: %.S | $(OUT)/obj
 	$(CROSS)gcc $(ASFLAGS) -c $< -o $@
