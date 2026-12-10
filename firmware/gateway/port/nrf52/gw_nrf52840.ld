@@ -7,7 +7,7 @@
  * firmware prints "needs app RAM from 0x2000xxxx"; set ORIGIN to that value
  * (LENGTH = 0x20040000 - ORIGIN). If the RAM is too small the boot stops
  * with "SoftDevice needs app RAM to start at ...". See
- * docs/gateway/nrf52840-dk.md ("RAM").
+ * docs/gateway/nrf52840-dk.md ("RAM 与 Flash").
  */
 SEARCH_DIR(.)
 GROUP(-lgcc -lc -lnosys)

@@ -469,8 +469,8 @@ DATA 整帧  2a0003e5b1020100000132ac3d29746244d51cb388a13e07a4530637a993610532f
 | 设备 | 说明 |
 | --- | --- |
 | 门锁主板（或开发板） | 你的固件，先用第 3 节的演示 EUI 和演示密钥 |
-| 蓝牙网关 | nRF52840 DK 或 nRF52832 DK + W5500 以太网模块（我们提供固件，见 [nrf52840-dk.md](nrf52840-dk.md) / [../gateway/nrf52-w5500.md](../gateway/nrf52-w5500.md)） |
-| 对照门锁（建议） | 另一块 nRF52840 DK 烧门锁原型固件（同一份门锁逻辑，按键/串口模拟刷卡和键盘），先确认网关和平台都通，再换上你的锁，见 [nrf52840-dk.md](nrf52840-dk.md) 第 6 节 |
+| 蓝牙网关 | nRF52840 DK 或 nRF52832 DK + W5500 以太网模块（我们提供固件，见 [../gateway/nrf52840-dk.md](../gateway/nrf52840-dk.md)） |
+| 对照门锁（建议） | 另一块 nRF52840 DK 烧门锁原型固件（同一份门锁逻辑，按键/串口模拟刷卡和键盘），先确认网关和平台都通，再换上你的锁，见 [dk-lock-prototype.md](dk-lock-prototype.md) |
 | 电脑 | 运行演示平台（`scripts/blesim.sh` 里的 platform 进程，带 MQTT broker 和 Web 控制台） |
 | 抓包（建议） | nRF52840 Dongle + nRF Sniffer for Bluetooth LE + Wireshark |
 

@@ -1,7 +1,7 @@
 /*
  * Gateway bench boards: Nordic DK + a W5500 Ethernet module on SPI.
- * Wiring and power: docs/gateway/nrf52-w5500.md (nRF52832 DK) and
- * docs/gateway/nrf52840-dk.md (nRF52840 DK). Pick the board with
+ * Wiring and power: docs/gateway/nrf52840-dk.md (nRF52840 DK) and
+ * docs/gateway/nrf52-w5500.md (nRF52832 DK). Pick the board with
  * `make BOARD=pca10056` (default) or `make BOARD=pca10040`.
  *
  * The W5500 goes on the same Arduino header positions on both DKs, so the

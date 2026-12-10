@@ -1,6 +1,6 @@
 /*
  * Serial console on the DK's virtual COM port (115200 8N1): log lines and
- * the provisioning commands (see cli.c, docs/gateway/nrf52-w5500.md).
+ * the provisioning commands (see cli.c, docs/gateway/nrf52840-dk.md).
  */
 #ifndef CONSOLE_H
 #define CONSOLE_H

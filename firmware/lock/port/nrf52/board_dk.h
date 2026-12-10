@@ -3,7 +3,7 @@
  * lock_main_ble / ble_node / lock_app code as the EFR32 board and the
  * simulator) on the DK's own buttons and LEDs, with the serial console
  * standing in for the card reader and the keypad.
- * Steps: docs/ble/nrf52840-dk.md. Pick the board with `make BOARD=pca10056`
+ * Steps: docs/ble/dk-lock-prototype.md. Pick the board with `make BOARD=pca10056`
  * (nRF52840 DK, default) or `make BOARD=pca10040` (nRF52 DK).
  *
  *   Button 1   present the demo card (UID set with `cardbtn`, default 01020304)

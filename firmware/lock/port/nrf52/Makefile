@@ -9,7 +9,7 @@
 #   make erase                   # everything, including the identity
 #   (nrfutil_flash / nrfutil_flash_softdevice / nrfutil_erase: same with nrfutil)
 #
-# docs/ble/nrf52840-dk.md has the full steps.
+# docs/ble/dk-lock-prototype.md has the full steps.
 
 BOARD  ?= pca10056
 # nRF5 SDK 17.1.x (17.1.0 or 17.1.1: same SoftDevices, same examples). Default:

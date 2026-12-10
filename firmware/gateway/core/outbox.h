@@ -8,7 +8,7 @@
  * RAM is shared with the SoftDevice's 15 links). When it is full the oldest
  * record is dropped and counted. It does not survive a power cut (the Go
  * gateway keeps it on disk); access records also stay in the lock and the
- * platform finds gaps by LOG_SEQ (docs/gateway/nrf52-w5500.md).
+ * platform finds gaps by LOG_SEQ (docs/gateway/nrf52840-dk.md).
  */
 #ifndef GW_OUTBOX_H
 #define GW_OUTBOX_H
