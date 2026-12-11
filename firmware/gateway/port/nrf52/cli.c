@@ -14,6 +14,8 @@
  *   save                         store and reboot
  *   erase                        forget provisioning and the lock list
  *   flash                        FDS statistics (records, pages, corruption)
+ *   eth                          W5500 wiring check (MISO, manual SPI, 1/4/8 MHz)
+ *   ethpin sck|mosi|cs|rst 0|1   hold a pin for a multimeter; ethpin off
  *   reboot
  */
 #include "cli.h"
@@ -145,6 +147,8 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
     bool ok = true;
     if (!strcmp(c, "show")) show(p);
     else if (!strcmp(c, "status")) status(app);
+    else if (!strcmp(c, "eth")) eth_diag();
+    else if (!strcmp(c, "ethpin") && a1) ok = eth_pin(a1, a2);
     else if (!strcmp(c, "id") && a1) copy(p->id, sizeof(p->id), a1);
     else if (!strcmp(c, "tenant") && a1) copy(p->tenant, sizeof(p->tenant), a1);
     else if (!strcmp(c, "eui") && a1) p->eui = strtoull(a1, NULL, 16);
@@ -212,5 +216,5 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
     } else if (!strcmp(c, "flash")) storage_report();
     else if (!strcmp(c, "reboot")) reboot();
     else ok = false;
-    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase flash reboot)", c);
+    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase flash eth ethpin reboot)", c);
 }

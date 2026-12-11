@@ -39,6 +39,8 @@ static bool     sntp_open;
 static bool     present;
 static bool     spi_ready;
 static uint32_t probe_at;
+static bool     hold; /* `ethpin`: pins held for a multimeter, no probing */
+static nrf_drv_spi_frequency_t spi_freq = NRF_DRV_SPI_FREQ_8M;
 #define PROBE_EVERY_MS 5000u
 
 extern uint32_t gw_millis(void);
@@ -113,7 +115,7 @@ static bool probe(bool verbose)
     sc.mosi_pin = PIN_ETH_MOSI;
     sc.miso_pin = PIN_ETH_MISO;
     sc.ss_pin = NRF_DRV_SPI_PIN_NOT_USED; /* ioLibrary frames CS itself */
-    sc.frequency = NRF_DRV_SPI_FREQ_8M;
+    sc.frequency = spi_freq;
     sc.mode = NRF_DRV_SPI_MODE_0;
     sc.bit_order = NRF_DRV_SPI_BIT_ORDER_MSB_FIRST;
     if (!spi_ready) {
@@ -180,6 +182,165 @@ const uint8_t *eth_ip(void)
     static uint8_t ip[4];
     getSIPR(ip);
     return ip;
+}
+
+/* ---------- wiring diagnostics (`eth` / `ethpin` on the console) ---------- */
+
+static void spi_release(void)
+{
+    if (spi_ready) {
+        nrf_drv_spi_uninit(&spi);
+        spi_ready = false;
+    }
+    present = ip_ok = link_ok = tcp_open = tcp_connecting = sntp_open = false;
+}
+
+static void reset_pulse(void)
+{
+    nrf_gpio_cfg_output(PIN_ETH_RST);
+    nrf_gpio_pin_clear(PIN_ETH_RST);
+    nrf_delay_ms(2);
+    nrf_gpio_pin_set(PIN_ETH_RST);
+    nrf_delay_ms(60);
+}
+
+static uint32_t miso_with(nrf_gpio_pin_pull_t pull)
+{
+    nrf_gpio_cfg_input(PIN_ETH_MISO, pull);
+    nrf_delay_us(50);
+    return nrf_gpio_pin_read(PIN_ETH_MISO);
+}
+
+/* SPI mode 0 by hand, ~50 kHz: no driver, no speed or EasyDMA question. */
+static uint8_t bb_byte(uint8_t out)
+{
+    uint8_t in = 0;
+    for (int i = 7; i >= 0; i--) {
+        nrf_gpio_pin_write(PIN_ETH_MOSI, (out >> i) & 1u);
+        nrf_delay_us(10);
+        nrf_gpio_pin_set(PIN_ETH_SCK);
+        in = (uint8_t)(in << 1 | (nrf_gpio_pin_read(PIN_ETH_MISO) & 1u));
+        nrf_delay_us(10);
+        nrf_gpio_pin_clear(PIN_ETH_SCK);
+    }
+    return in;
+}
+
+static uint8_t hw_versionr(nrf_drv_spi_frequency_t f)
+{
+    spi_freq = f;
+    nrf_drv_spi_config_t sc = NRF_DRV_SPI_DEFAULT_CONFIG;
+    sc.sck_pin = PIN_ETH_SCK;
+    sc.mosi_pin = PIN_ETH_MOSI;
+    sc.miso_pin = PIN_ETH_MISO;
+    sc.ss_pin = NRF_DRV_SPI_PIN_NOT_USED;
+    sc.frequency = f;
+    sc.mode = NRF_DRV_SPI_MODE_0;
+    sc.bit_order = NRF_DRV_SPI_BIT_ORDER_MSB_FIRST;
+    APP_ERROR_CHECK(nrf_drv_spi_init(&spi, &sc, NULL, NULL));
+    spi_ready = true;
+    reg_wizchip_cs_cbfunc(cs_sel, cs_desel);
+    reg_wizchip_spi_cbfunc(spi_rb, spi_wb);
+    reg_wizchip_spiburst_cbfunc(spi_rburst, spi_wburst);
+    uint8_t v = getVERSIONR();
+    nrf_drv_spi_uninit(&spi);
+    spi_ready = false;
+    return v;
+}
+
+void eth_diag(void)
+{
+    hold = false;
+    spi_release();
+    LOG("W5500 check: SCK P%u.%02u MOSI P%u.%02u MISO P%u.%02u CS P%u.%02u RST P%u.%02u",
+        (unsigned)(PIN_ETH_SCK >> 5), (unsigned)(PIN_ETH_SCK & 31u), (unsigned)(PIN_ETH_MOSI >> 5),
+        (unsigned)(PIN_ETH_MOSI & 31u), (unsigned)(PIN_ETH_MISO >> 5), (unsigned)(PIN_ETH_MISO & 31u),
+        (unsigned)(PIN_ETH_CS >> 5), (unsigned)(PIN_ETH_CS & 31u), (unsigned)(PIN_ETH_RST >> 5),
+        (unsigned)(PIN_ETH_RST & 31u));
+    nrf_gpio_cfg_output(PIN_ETH_CS);
+    cs_desel();
+    nrf_gpio_cfg_output(PIN_ETH_SCK);
+    nrf_gpio_pin_clear(PIN_ETH_SCK);
+    nrf_gpio_cfg_output(PIN_ETH_MOSI);
+    nrf_gpio_pin_clear(PIN_ETH_MOSI);
+    reset_pulse();
+
+    /* 1. MISO line. Deselected, the W5500 lets go of it: the pull wins.
+     * Selected, it drives it: the same level both ways. */
+    uint32_t du = miso_with(NRF_GPIO_PIN_PULLUP), dd = miso_with(NRF_GPIO_PIN_PULLDOWN);
+    cs_sel();
+    uint32_t su = miso_with(NRF_GPIO_PIN_PULLUP), sd = miso_with(NRF_GPIO_PIN_PULLDOWN);
+    cs_desel();
+    LOG("1. MISO with pull-up/pull-down: CS high %lu/%lu, CS low %lu/%lu", (unsigned long)du, (unsigned long)dd,
+        (unsigned long)su, (unsigned long)sd);
+    if (du == 1 && dd == 0 && su == 1 && sd == 0) {
+        LOG("   MISO follows the pull even with CS low: nothing drives it (MISO or CS wire, module power, or RST held)");
+    } else if (du != dd || su != sd) {
+        LOG("   MISO is driven while CS is low: MISO and CS wires look right");
+    } else {
+        LOG("   MISO is stuck at %lu even with CS high: shorted, or another device on the line", (unsigned long)du);
+    }
+
+    /* 2. VERSIONR (common register 0x0039) by hand */
+    nrf_gpio_cfg_input(PIN_ETH_MISO, NRF_GPIO_PIN_NOPULL);
+    cs_sel();
+    uint8_t r0 = bb_byte(0x00), r1 = bb_byte(0x39), r2 = bb_byte(0x00), r3 = bb_byte(0x00);
+    cs_desel();
+    LOG("2. slow manual SPI: VERSIONR 0x%02x (bytes %02x %02x %02x %02x)%s", (unsigned)r3, (unsigned)r0,
+        (unsigned)r1, (unsigned)r2, (unsigned)r3,
+        r3 == 0x04 ? ": W5500 answers" : ": no answer (0x00/0xff: check SCK, MOSI, CS, RST, power)");
+
+    /* 3. the SPI peripheral at three speeds, three reads each */
+    static const struct { nrf_drv_spi_frequency_t f; uint8_t mhz; } sp[] = {
+        {NRF_DRV_SPI_FREQ_1M, 1}, {NRF_DRV_SPI_FREQ_4M, 4}, {NRF_DRV_SPI_FREQ_8M, 8}};
+    nrf_drv_spi_frequency_t best = NRF_DRV_SPI_FREQ_1M;
+    bool any = false;
+    for (unsigned i = 0; i < sizeof(sp) / sizeof(sp[0]); i++) {
+        uint8_t v[3];
+        for (int k = 0; k < 3; k++) v[k] = hw_versionr(sp[i].f);
+        bool good = v[0] == 0x04 && v[1] == 0x04 && v[2] == 0x04;
+        LOG("3. SPI %u MHz: VERSIONR %02x %02x %02x%s", (unsigned)sp[i].mhz, (unsigned)v[0], (unsigned)v[1],
+            (unsigned)v[2], good ? " ok" : "");
+        if (good) {
+            best = sp[i].f;
+            any = true;
+        }
+    }
+    spi_freq = best;
+    if (!any) {
+        LOG("no speed works: fix the wiring first (`ethpin` holds a pin so a multimeter can follow it)");
+    } else {
+        LOG("using the fastest speed that worked until the next reboot");
+    }
+    probe_at = gw_millis(); /* look again at once */
+    if (any && probe(true)) LOG("Ethernet: W5500 found");
+}
+
+/* Hold one W5500 pin at a level so a multimeter can check the wire end to
+ * end (measure at the module against GND). `ethpin off` resumes probing. */
+bool eth_pin(const char *name, const char *level)
+{
+    static const struct { const char *n; uint32_t pin; } pins[] = {
+        {"sck", PIN_ETH_SCK}, {"mosi", PIN_ETH_MOSI}, {"cs", PIN_ETH_CS}, {"rst", PIN_ETH_RST}};
+    if (!strcmp(name, "off")) {
+        hold = false;
+        probe_at = gw_millis();
+        LOG("ethpin: released, probing again");
+        return true;
+    }
+    if (!level || (strcmp(level, "0") && strcmp(level, "1"))) return false;
+    for (unsigned i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        if (strcmp(name, pins[i].n)) continue;
+        spi_release();
+        hold = true;
+        nrf_gpio_cfg_output(pins[i].pin);
+        nrf_gpio_pin_write(pins[i].pin, level[0] == '1');
+        LOG("ethpin: %s (P%u.%02u) held %s: the module pin should read %s against GND", name,
+            (unsigned)(pins[i].pin >> 5), (unsigned)(pins[i].pin & 31u), level[0] == '1' ? "high" : "low",
+            level[0] == '1' ? "~3 V" : "0 V");
+        return true;
+    }
+    return false;
 }
 
 /* ---------- TCP (MQTT) ---------- */
@@ -282,7 +443,7 @@ eth_tcp_evt_t eth_poll(uint32_t now)
     if (!present) {
         /* module missing or not wired yet: look again now and then (the
          * reset pulse takes ~60 ms, BLE keeps running around it) */
-        if ((int32_t)(now - probe_at) >= 0) {
+        if (!hold && (int32_t)(now - probe_at) >= 0) {
             probe_at = now + PROBE_EVERY_MS;
             if (probe(false)) LOG("Ethernet: W5500 found");
         }
