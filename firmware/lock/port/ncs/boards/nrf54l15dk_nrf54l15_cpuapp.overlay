@@ -1,0 +1,55 @@
+/*
+ * Lock prototype on the nRF54L15 DK (PCA10156): the DK's own buttons and
+ * LEDs (board DTS: sw0..sw3, led0..led3) plus the same optional modules as
+ * the nRF52840 DK prototype, on the DK's free pins:
+ *
+ *   DRV8833 AIN1 / AIN2 / SLP   P2.06 / P2.08 / P2.10  (trace pins: unused)
+ *   MC-38 reed switch -> GND    P1.12  (pull-up, low = closed; wakes from sleep)
+ *   DFPlayer Mini RX (1 kOhm)   P1.11  UARTE21 TX only, 9600 baud
+ *
+ * Console: UARTE20 on P1.04 TX / P1.05 RX = the J-Link VCOM0, 115200 8N1.
+ *
+ * VDD: the DK powers the nRF54L15 at 1.8 V out of the box. The DRV8833
+ * inputs (VIH 2 V) and the DFPlayer need 3.3 V logic: set VDD to 3.3 V
+ * in Board Configurator (nRF Connect for Desktop) before wiring them.
+ */
+/ {
+	zephyr,user {
+		mot-in1-gpios = <&gpio2 6 GPIO_ACTIVE_HIGH>;
+		mot-in2-gpios = <&gpio2 8 GPIO_ACTIVE_HIGH>;
+		mot-sleep-gpios = <&gpio2 10 GPIO_ACTIVE_HIGH>;
+		door-gpios = <&gpio1 12 (GPIO_PULL_UP | GPIO_ACTIVE_HIGH)>;
+	};
+
+	aliases {
+		voice-uart = &uart21;
+	};
+};
+
+&pinctrl {
+	uart21_voice_default: uart21_voice_default {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 1, 11)>;
+		};
+	};
+
+	uart21_voice_sleep: uart21_voice_sleep {
+		group1 {
+			psels = <NRF_PSEL(UART_TX, 1, 11)>;
+			low-power-enable;
+		};
+	};
+};
+
+&uart21 {
+	status = "okay";
+	current-speed = <9600>;
+	disable-rx;
+	pinctrl-0 = <&uart21_voice_default>;
+	pinctrl-1 = <&uart21_voice_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+&gpio2 {
+	status = "okay";
+};

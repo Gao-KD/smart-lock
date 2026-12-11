@@ -34,6 +34,8 @@ scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网�
 
 真机台架（nRF52840 DK）：**[蓝牙网关](docs/gateway/nrf52840-dk.md)**（DK + W5500 以太网，20 条 BLE 连接；接线、编译烧录、配置、联调）和 **[门锁原型](docs/ble/dk-lock-prototype.md)**（同一块 DK 烧门锁固件，按键/串口模拟刷卡、键盘、门磁）。两块 DK 加电脑上的演示平台，就能跑通远程开门、发卡、记录上传、断网补传。旧的 nRF52 DK（nRF52832）见 [docs/gateway/nrf52-w5500.md](docs/gateway/nrf52-w5500.md)。
 
+**nRF54L15**：纯蓝牙版门锁建议改用 nRF54L15（网关暂时继续用 nRF52840）。对比、nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr，`firmware/lock/port/ncs`）和量产主板引脚方案见 **[docs/ble/nrf54l15-lock.md](docs/ble/nrf54l15-lock.md)**。
+
 ## 目录
 
 | 目录 | 内容 | 语言 |
@@ -42,6 +44,7 @@ scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网�
 | `common/slpgo` | 同一协议的 Go 实现（网关、平台使用，与 C 版互通测试）+ 模拟平台约定 | Go |
 | `firmware/lock` | 门锁固件：锁状态机（含反锁、门磁）、凭证库（校园卡只读卡号、密码、周期/次数/冻结）、离线密码、蓝牙令牌、告警与记录日志、命令处理、锁端 MAC（ACK 同步、假唤醒防护、失联重连、上行确认重发）、硬件抽象 | C99 |
 | `firmware/lock/port/nrf52` | Nordic DK 门锁原型（nRF52840 DK / nRF52 DK）：同一份门锁逻辑跑在 SoftDevice 上，按键/LED/串口模拟读卡、键盘、电机，台架联调网关用，见 [dk-lock-prototype.md](docs/ble/dk-lock-prototype.md) | C |
+| `firmware/lock/port/ncs` | nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr）：同一份门锁逻辑跑在 Zephyr 蓝牙主机 + SoftDevice Controller 上，见 [nrf54l15-lock.md](docs/ble/nrf54l15-lock.md) | C |
 | `firmware/lock/port/efr32` | EFR32FG28 移植层：定稿引脚表 `board.h`、板级驱动、PSA 加密、板级自检程序（射频/蓝牙/模组驱动待实现，见该目录 README） | C |
 | `firmware/lock/port/sim` | 模拟平台：locksim（数百把虚拟锁 + 模拟空口 + 模拟射频协处理器） | C |
 | `firmware/rcp` | 网关射频协处理器固件（待实现） | C |
