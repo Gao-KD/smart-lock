@@ -2,8 +2,9 @@
  * hal.h on a Nordic DK (lock prototype, see board_dk.h):
  *   time      RTC2 (32768 Hz, LF clock started by the SoftDevice) + the
  *             Unix offset the gateway gives at AUTH_RSP / ACK
- *   clutch    LED1 (on = engaged)
- *   indicate  LED3 short flash (OK), LED4 long flash (denied / alarm)
+ *   clutch    LED1 (on = engaged) and, when wired, a DRV8833 driving the motor
+ *   indicate  LED3 short flash (OK), LED4 long flash (denied / alarm), plus a
+ *             DFPlayer voice prompt when wired (nRF52840 DK)
  *   battery   simulated, set from the console (`batt 5200`): the DK has no
  *             4xAA pack and no divider
  *   app MAC   K_app in the software key table (crypto_host.c)
@@ -62,27 +63,138 @@ void hal_set_unix_time(uint32_t unix_s)
 
 static void led(uint32_t pin, bool on) { nrf_gpio_pin_write(pin, on ? 0 : 1); } /* DK LEDs: active low */
 
+static void wait_ms(uint32_t ms)
+{
+    uint32_t t = hal_millis();
+    while (hal_millis() - t < ms) {
+    }
+}
+
+/* ---------------- clutch motor: DRV8833 channel A ---------------- */
+
+static void motor_init(void)
+{
+    nrf_gpio_pin_clear(PIN_MOT_IN1);
+    nrf_gpio_pin_clear(PIN_MOT_IN2);
+    nrf_gpio_pin_clear(PIN_MOT_SLEEP);
+    nrf_gpio_cfg_output(PIN_MOT_IN1);
+    nrf_gpio_cfg_output(PIN_MOT_IN2);
+    nrf_gpio_cfg_output(PIN_MOT_SLEEP);
+}
+
 int hal_clutch_drive(bool engage)
 {
     led(PIN_LED1, engage);
-    LOG("clutch %s", engage ? "ENGAGED (door opens)" : "released");
+    nrf_gpio_pin_set(PIN_MOT_SLEEP);
+    wait_ms(2); /* DRV8833 wake-up: 1 ms max */
+    nrf_gpio_pin_write(PIN_MOT_IN1, engage);
+    nrf_gpio_pin_write(PIN_MOT_IN2, !engage);
+    wait_ms(BOARD_MOT_DRIVE_MS);
+    nrf_gpio_pin_set(PIN_MOT_IN1); /* brake (both high: slow decay) */
+    nrf_gpio_pin_set(PIN_MOT_IN2);
+    wait_ms(BOARD_MOT_BRAKE_MS);
+    nrf_gpio_pin_clear(PIN_MOT_IN1); /* coast, then sleep the driver */
+    nrf_gpio_pin_clear(PIN_MOT_IN2);
+    nrf_gpio_pin_clear(PIN_MOT_SLEEP);
+    LOG("clutch %s (motor %s %u ms)", engage ? "ENGAGED (door opens)" : "released", engage ? "forward" : "reverse",
+        (unsigned)BOARD_MOT_DRIVE_MS);
     return 0;
 }
+
+/* ---------------- voice: DFPlayer Mini on UARTE1 ---------------- */
+
+#define VOICE_GAP_MS 1800u /* one prompt is about a second; no BUSY line, so pace by time */
+#define VOICE_QUEUE  4
+
+static uint8_t voice_q[VOICE_QUEUE], voice_qn;
+static uint32_t voice_next_at;
+static uint8_t voice_vol = VOICE_DEFAULT_VOL;
+static bool voice_vol_pending = true;
+
+#if defined(PIN_VOICE_TX)
+static void voice_send(uint8_t cmd, uint16_t arg)
+{
+    static uint8_t f[10]; /* RAM: EasyDMA reads from here */
+    NRF_UARTE_Type *u = NRF_UARTE1;
+    if (!u->ENABLE) {
+        u->PSEL.TXD = PIN_VOICE_TX;
+        u->PSEL.RXD = 0xFFFFFFFFu; /* disconnected: the module's TX is not wired */
+        u->PSEL.RTS = 0xFFFFFFFFu;
+        u->PSEL.CTS = 0xFFFFFFFFu;
+        u->BAUDRATE = 0x00275000u; /* 9600 */
+        u->CONFIG = 0;
+        u->ENABLE = 8;
+        u->EVENTS_ENDTX = 1; /* idle */
+    }
+    for (uint32_t t = hal_millis(); !u->EVENTS_ENDTX && hal_millis() - t < 20u;) {
+    } /* previous frame: 10 bytes take 10.4 ms */
+    uint16_t sum = (uint16_t)(0u - (0xFFu + 0x06u + cmd + 0x00u + (arg >> 8) + (arg & 0xFFu)));
+    f[0] = 0x7E, f[1] = 0xFF, f[2] = 0x06, f[3] = cmd, f[4] = 0x00; /* no ACK */
+    f[5] = (uint8_t)(arg >> 8), f[6] = (uint8_t)arg;
+    f[7] = (uint8_t)(sum >> 8), f[8] = (uint8_t)sum, f[9] = 0xEF;
+    u->EVENTS_ENDTX = 0;
+    u->TXD.PTR = (uint32_t)f;
+    u->TXD.MAXCNT = sizeof(f);
+    u->TASKS_STARTTX = 1;
+}
+#else
+static void voice_send(uint8_t cmd, uint16_t arg) { (void)cmd, (void)arg; }
+#endif
+
+void hal_nrf52_voice(uint8_t track)
+{
+    if (voice_qn < VOICE_QUEUE) voice_q[voice_qn++] = track;
+}
+
+void hal_nrf52_voice_volume(uint8_t vol)
+{
+    voice_vol = vol > 30 ? 30 : vol;
+    voice_vol_pending = true;
+}
+
+static void voice_poll(void)
+{
+    uint32_t now = hal_millis();
+    if ((int32_t)(now - voice_next_at) < 0) return;
+    if (voice_vol_pending) {
+        if (now < 3000u) return; /* the module reads its TF card for 1-3 s after power-up */
+        voice_send(0x06, voice_vol); /* volume 0..30 */
+        voice_vol_pending = false;
+        voice_next_at = now + 100u;
+        return;
+    }
+    if (!voice_qn) return;
+    uint8_t track = voice_q[0];
+    memmove(voice_q, voice_q + 1, --voice_qn);
+    voice_send(0x12, track); /* play /MP3/<track>.mp3 */
+    voice_next_at = now + VOICE_GAP_MS;
+}
+
+/* ---------------- indications ---------------- */
+
+static bool is_unbound;
 
 void hal_indicate(hal_indication_t ind)
 {
     static const char *const name[] = {"OK", "DENIED", "LOW_BATT", "ALARM"};
+    static const uint8_t track[] = {VOICE_OPEN, VOICE_DENIED, VOICE_LOW_BATT, VOICE_ALARM};
     uint32_t pin = ind == HAL_IND_OK ? PIN_LED3 : PIN_LED4;
     uint32_t ms = ind == HAL_IND_OK ? 300u : 1000u;
     if (flash_pin && flash_pin != pin) led(flash_pin, false);
     led(pin, true);
     flash_pin = pin;
     flash_off_at = hal_millis() + ms;
+    if ((unsigned)ind < 4) {
+        hal_nrf52_voice(track[ind]);
+        if (ind == HAL_IND_OK && is_unbound) hal_nrf52_voice(VOICE_UNBOUND); /* docs/provisioning.md */
+    }
     LOG("indicate %s", (unsigned)ind < 4 ? name[ind] : "?");
 }
 
 void hal_nrf52_poll(bool unbound)
 {
+    is_unbound = unbound;
+    voice_poll();
     if (flash_pin && (int32_t)(hal_millis() - flash_off_at) >= 0) {
         led(flash_pin, false);
         flash_pin = 0;
@@ -140,6 +252,7 @@ void hal_nrf52_init(void)
     led(PIN_LED2, false);
     led(PIN_LED3, false);
     led(PIN_LED4, false);
+    motor_init();
     NRF_RTC2->PRESCALER = 0; /* RTC0 belongs to the SoftDevice */
     NRF_RTC2->TASKS_START = 1;
     APP_ERROR_CHECK(fds_register(fds_evt));

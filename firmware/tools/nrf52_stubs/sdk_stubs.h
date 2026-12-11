@@ -26,8 +26,10 @@ extern NRF_FICR_Type *NRF_FICR;
 extern NRF_RTC_Type *NRF_RTC2;
 typedef struct { volatile uint32_t CONFIG, CRV, RREN, TASKS_START, RR[8]; } NRF_WDT_Type;
 extern NRF_WDT_Type *NRF_WDT;
-typedef struct { volatile uint32_t TASKS_STARTTX, TASKS_STOPTX, EVENTS_ENDTX, EVENTS_TXSTOPPED, INTENCLR, ENABLE; struct { volatile uint32_t PTR, MAXCNT; } TXD; } NRF_UARTE_Type;
+typedef struct { volatile uint32_t TXD, RXD, RTS, CTS; } NRF_UARTE_PSEL_Type;
+typedef struct { volatile uint32_t TASKS_STARTTX, TASKS_STOPTX, EVENTS_ENDTX, EVENTS_TXSTOPPED, INTENCLR, ENABLE, BAUDRATE, CONFIG; NRF_UARTE_PSEL_Type PSEL; struct { volatile uint32_t PTR, MAXCNT; } TXD; } NRF_UARTE_Type;
 extern NRF_UARTE_Type *NRF_UARTE0;
+extern NRF_UARTE_Type *NRF_UARTE1;
 typedef struct { volatile uint32_t RESETREAS; } NRF_POWER_Type;
 extern NRF_POWER_Type *NRF_POWER;
 typedef struct { volatile uint32_t CFSR, HFSR, BFAR, MMFAR; } SCB_Type;
@@ -44,12 +46,13 @@ typedef enum { NRF_GPIO_PIN_NOPULL = 0, NRF_GPIO_PIN_PULLDOWN = 1, NRF_GPIO_PIN_
 void nrf_gpio_cfg_input(uint32_t pin, nrf_gpio_pin_pull_t pull);
 uint32_t nrf_gpio_pin_read(uint32_t pin);
 void nrf_delay_ms(uint32_t ms);
+void nrf_delay_us(uint32_t us);
 
 /* nrf_drv_spi.h */
 typedef struct { uint8_t inst; } nrf_drv_spi_t;
 #define NRF_DRV_SPI_INSTANCE(id) { id }
 #define NRF_DRV_SPI_PIN_NOT_USED 0xFF
-typedef enum { NRF_DRV_SPI_FREQ_8M = 0x80000000 } nrf_drv_spi_frequency_t;
+typedef enum { NRF_DRV_SPI_FREQ_1M = 0x10000000, NRF_DRV_SPI_FREQ_4M = 0x40000000, NRF_DRV_SPI_FREQ_8M = 0x80000000 } nrf_drv_spi_frequency_t;
 typedef enum { NRF_DRV_SPI_MODE_0 = 0 } nrf_drv_spi_mode_t;
 typedef enum { NRF_DRV_SPI_BIT_ORDER_MSB_FIRST = 0 } nrf_drv_spi_bit_order_t;
 typedef struct {
@@ -61,6 +64,7 @@ typedef struct {
 #define NRF_DRV_SPI_DEFAULT_CONFIG { 0xFF, 0xFF, 0xFF, 0xFF, 6, 0xFF, NRF_DRV_SPI_FREQ_8M, NRF_DRV_SPI_MODE_0, NRF_DRV_SPI_BIT_ORDER_MSB_FIRST }
 typedef void (*nrf_drv_spi_evt_handler_t)(void *evt, void *ctx);
 ret_code_t nrf_drv_spi_init(nrf_drv_spi_t const *spi, nrf_drv_spi_config_t const *cfg, nrf_drv_spi_evt_handler_t h, void *ctx);
+void nrf_drv_spi_uninit(nrf_drv_spi_t const *spi);
 ret_code_t nrf_drv_spi_transfer(nrf_drv_spi_t const *spi, uint8_t const *tx, uint8_t txn, uint8_t *rx, uint8_t rxn);
 
 /* app_uart.h / nrf_uart.h */

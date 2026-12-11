@@ -24,6 +24,10 @@ typedef enum { ETH_TCP_NONE = 0, ETH_TCP_OPENED, ETH_TCP_CLOSED } eth_tcp_evt_t;
 bool eth_init(const eth_cfg_t *cfg);
 /* true once the W5500 answered; eth_poll keeps probing every 5 s until then. */
 bool eth_present(void);
+/* Console wiring checks: MISO line, manual SPI, 1/4/8 MHz (keeps the
+ * fastest that works); hold sck|mosi|cs|rst at 0|1, or "off". */
+void eth_diag(void);
+bool eth_pin(const char *name, const char *level);
 /* Every loop: link, DHCP, TCP state, SNTP. Returns an event for the TCP
  * connection (opened / closed by the peer or a timeout). */
 eth_tcp_evt_t eth_poll(uint32_t now_ms);
