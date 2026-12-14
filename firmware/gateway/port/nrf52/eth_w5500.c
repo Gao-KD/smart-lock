@@ -28,6 +28,7 @@ static const nrf_drv_spi_t spi = NRF_DRV_SPI_INSTANCE(0);
 static eth_cfg_t cfg;
 static uint8_t  dhcp_buf[548];
 static bool     ip_ok, link_ok, tcp_open, tcp_connecting;
+static uint32_t tcp_tx_bytes, tcp_rx_bytes; /* this connection, for the close log */
 static uint32_t tcp_started;
 static uint16_t tcp_port = TCP_LOCAL_PORT;
 static int64_t  unix_at_sync;     /* Unix ms at sync_ms, 0 = unknown */
@@ -365,7 +366,11 @@ void eth_tcp_close(void)
         tcp_open = tcp_connecting = false;
         return;
     }
-    if (tcp_open) (void)disconnect(SOCK_MQTT);
+    if (tcp_open) {
+        LOG("broker: TCP closed after %lu bytes sent, %lu received", (unsigned long)tcp_tx_bytes,
+            (unsigned long)tcp_rx_bytes);
+        (void)disconnect(SOCK_MQTT);
+    }
     close(SOCK_MQTT);
     tcp_open = tcp_connecting = false;
 }
@@ -376,13 +381,21 @@ int eth_tcp_send(const uint8_t *d, size_t n)
 {
     if (!present) return -1;
     uint32_t t0 = gw_millis();
+    size_t want = n;
     while (n) {
-        if (getSn_SR(SOCK_MQTT) != SOCK_ESTABLISHED) return -1;
+        uint8_t sr = getSn_SR(SOCK_MQTT);
+        if (sr != SOCK_ESTABLISHED) {
+            LOG("broker: send of %u bytes failed: socket state 0x%02x", (unsigned)want, (unsigned)sr);
+            return -1;
+        }
         int32_t w = send(SOCK_MQTT, (uint8_t *)d, (uint16_t)(n > 2048 ? 2048 : n));
         if (w > 0) {
             d += w;
             n -= (size_t)w;
+            tcp_tx_bytes += (uint32_t)w;
         } else if (w != SOCK_BUSY || gw_millis() - t0 > SEND_TIMEOUT_MS) {
+            LOG("broker: send of %u bytes failed: send() %ld, %u bytes out, TX free %u", (unsigned)want, (long)w,
+                (unsigned)(want - n), (unsigned)getSn_TX_FSR(SOCK_MQTT));
             return -1;
         }
     }
@@ -395,6 +408,7 @@ int eth_tcp_recv(uint8_t *d, size_t cap)
     uint16_t avail = getSn_RX_RSR(SOCK_MQTT);
     if (!avail) return 0;
     int32_t r = recv(SOCK_MQTT, d, (uint16_t)(avail < cap ? avail : cap));
+    if (r > 0) tcp_rx_bytes += (uint32_t)r;
     return r > 0 ? (int)r : 0;
 }
 
@@ -480,6 +494,7 @@ eth_tcp_evt_t eth_poll(uint32_t now)
         if (sr == SOCK_ESTABLISHED) {
             tcp_connecting = false;
             tcp_open = true;
+            tcp_tx_bytes = tcp_rx_bytes = 0;
             return ETH_TCP_OPENED;
         }
         if (sr == SOCK_CLOSED || now - tcp_started > 5000u) {

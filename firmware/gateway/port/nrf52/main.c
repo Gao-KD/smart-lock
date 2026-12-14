@@ -206,6 +206,7 @@ int main(void)
         if (now - last_tick >= TICK_MS) {
             last_tick = now;
             if (!gw_app_tick(&app, now) && eth_tcp_is_open()) {
+                LOG("broker: %s", app.mqtt.ping_out ? "no PINGRESP" : "no CONNACK within 10 s");
                 eth_tcp_close();
                 gw_app_tcp_closed(&app);
                 retry_at = now + RECONNECT_MS;
