@@ -3,7 +3,7 @@
 把 Nordic **nRF52840 DK（PCA10056）**烧成一把门锁，用来在台架上联调蓝牙网关。它跑的门锁逻辑（`lock_main_ble` / `ble_node` / `lock_app`）和量产门锁是同一份代码，只是用 DK 的按键、LED 和串口代替读卡器、键盘、门磁和电机。代码在 `firmware/lock/port/nrf52`。
 
 - 网关（另一块 DK + W5500）：[../gateway/nrf52840-dk.md](../gateway/nrf52840-dk.md)，SDK、工具链、板子设置、烧录方法都以那篇为准
-- 门锁协议：[lock-firmware-guide.md](lock-firmware-guide.md)
+- 门锁协议：[lock-protocol.md](lock-protocol.md)
 - 旧的 nRF52 DK（nRF52832）也能跑：`make BOARD=pca10040`，凭证数降到 200（RAM 只有 64 KB），引脚见 `board_dk.h`
 
 目录
@@ -186,7 +186,7 @@ firmware/tools/make_voice.sh /Volumes/<TF卡名>
    - 网关串口：`lock 5a00000000010101 link up (primary, boot, rssi -xx)`，LED3 亮；
    - 控制台 101 房在线。
 
-验收（对应 [lock-firmware-guide.md](lock-firmware-guide.md) 第 16.2 节）：
+验收（对应 [lock-protocol.md](lock-protocol.md) 第 24 节）：
 
 | # | 操作 | 预期 |
 | --- | --- | --- |

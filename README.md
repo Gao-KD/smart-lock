@@ -27,6 +27,8 @@ scripts/demo.sh all                                          # Docker: docker co
 
 不用 433 MHz、只用蓝牙的另一套接入：走廊里每 15–20 间一台蓝牙网关，门锁与网关保持 BLE 常连接（锁每 1 s 听一次），白名单 + 挑战应答认证，每把锁绑定主/备两台网关（主网关断电约 66 s 后邻居接管），开门凭证在锁内本地校验。帧格式、两层加密、门锁业务逻辑、平台下发服务与 433 版共用。协议（锁↔网关、网关↔平台）见 **[docs/ble/protocol.md](docs/ble/protocol.md)**。
 
+**给门锁开发方的完整对接协议**（连接网关、连接手机、注册绑定、下发、查询、上报、恢复出厂、OTA、产测写号、示例报文、合规测试）：**[docs/ble/lock-protocol.md](docs/ble/lock-protocol.md)**。
+
 ```sh
 scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网关 + 平台，http://localhost:8080
 (cd platform && go run ./cmd/bledemo all)  # 端到端场景：连接、批量发卡、高峰、网关断电切换、单锁遮挡

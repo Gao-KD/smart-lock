@@ -1,5 +1,5 @@
 /*
- * Interop vectors of docs/ble/lock-firmware-guide.md (section "测试向量"),
+ * Interop vectors of docs/ble/lock-protocol.md (section 22, "示例报文"),
  * pinned here and in common/slpgo/ble/vectors_test.go. A lock firmware
  * written from the guide must produce / accept exactly these bytes.
  */
