@@ -8,6 +8,8 @@
 //	sl/v1/{tenant}/{gateway}/up/join      forwarded join requests
 //	sl/v1/{tenant}/{gateway}/up/status    online state (retained, LWT)
 //	sl/v1/{tenant}/{gateway}/up/link      BLE edition: a lock's connection came up / went down
+//	sl/v1/{tenant}/{gateway}/down/ota     BLE edition: firmware image blocks for one lock
+//	sl/v1/{tenant}/{gateway}/up/ota       BLE edition: OTA transfer progress of one lock
 //
 // In a private (on-premise) deployment the tenant is the school.
 package topics
@@ -30,9 +32,11 @@ const (
 	UpJoin   Kind = "up/join"
 	UpStatus Kind = "up/status"
 	UpLink   Kind = "up/link"
+	DownOTA  Kind = "down/ota"
+	UpOTA    Kind = "up/ota"
 )
 
-var known = map[Kind]bool{DownCmd: true, DownGw: true, UpAck: true, UpResult: true, UpEvent: true, UpJoin: true, UpStatus: true, UpLink: true}
+var known = map[Kind]bool{DownCmd: true, DownGw: true, UpAck: true, UpResult: true, UpEvent: true, UpJoin: true, UpStatus: true, UpLink: true, DownOTA: true, UpOTA: true}
 
 // Build returns the topic for a tenant/gateway/kind.
 func Build(tenant, gateway string, k Kind) string {
@@ -41,7 +45,7 @@ func Build(tenant, gateway string, k Kind) string {
 
 // GatewaySubscriptions are the topics a gateway subscribes to.
 func GatewaySubscriptions(tenant, gateway string) []string {
-	return []string{Build(tenant, gateway, DownCmd), Build(tenant, gateway, DownGw)}
+	return []string{Build(tenant, gateway, DownCmd), Build(tenant, gateway, DownGw), Build(tenant, gateway, DownOTA)}
 }
 
 // PlatformSubscription is the shared-subscription filter the platform uses

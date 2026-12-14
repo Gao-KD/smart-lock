@@ -90,6 +90,7 @@ func (c *Console) Handler() http.Handler {
 		c.submit(w, eui, dispatch.CmdCredAdd, tlv, dispatch.P2Management)
 	}))
 	c.registerFeatures(mux)
+	c.registerLockOps(mux)
 	mux.HandleFunc("DELETE /api/locks/{lock}/cards/{uid}", c.withLock(func(w http.ResponseWriter, r *http.Request, eui uint64) {
 		uid, err := parseUID(r.PathValue("uid"))
 		if err != nil {

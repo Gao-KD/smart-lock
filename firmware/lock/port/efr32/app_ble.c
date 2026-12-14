@@ -52,7 +52,7 @@ static uint8_t gw_conn = NO_CONN, ph_conn = NO_CONN;
 /* Notifications sent before the peer has subscribed (CCCD) would be lost:
  * the AUTH_REQ goes out right at connection, while the gateway is still
  * discovering the service. Hold up to TX_HOLD values per connection and send
- * them when the peer enables notifications (docs/ble/lock-firmware-guide.md). */
+ * them when the peer enables notifications (docs/ble/lock-protocol.md). */
 #define TX_HOLD 2u
 typedef struct {
     bool    on;

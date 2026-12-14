@@ -112,6 +112,10 @@ type Console struct {
 	gws      map[string]*GatewayView
 	events   []Event
 	eventSeq uint64
+
+	// PublishRaw sends one MQTT message (down/ota); set by main.
+	PublishRaw func(topic string, payload []byte)
+	ops        opsState // lockops.go, ota.go
 }
 
 func New(tenant string, layout simnet.Layout, svc *dispatch.Service, offlineAfter time.Duration) *Console {
@@ -235,6 +239,8 @@ func (c *Console) HandleUplink(gateway, kind string, payload []byte) {
 			return
 		}
 		c.onLink(gateway, eui, lm)
+	case "up/ota":
+		c.onOTAProgress(gateway, payload)
 	case "up/status":
 		var s GatewayView
 		if json.Unmarshal(payload, &s) != nil {
@@ -281,6 +287,7 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		c.mu.Unlock()
 		return
 	}
+	defer c.onOpsUplink(eui, m) // v1.1 fields and OTA (runs after c.mu is released)
 	if v, ok := m.U8(slp.TLVFlags); ok {
 		l.DoorOpen, l.DoubleLock, l.LockedOut = v&slp.LFDoorOpen != 0, v&slp.LFDoubleLock != 0, v&slp.LFLockedOut != 0
 	}

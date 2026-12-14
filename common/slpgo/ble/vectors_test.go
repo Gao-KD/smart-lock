@@ -1,6 +1,6 @@
 package ble
 
-// Interop vectors of docs/ble/lock-firmware-guide.md, also pinned on the C
+// Interop vectors of docs/ble/lock-protocol.md (section 22), also pinned on the C
 // side (common/slp/tests/test_ble_vectors.c): the Go platform/gateway code
 // must open every frame the C lock firmware builds and vice versa.
 
