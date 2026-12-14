@@ -6,8 +6,9 @@
 # The lock logic (firmware/lock, common/slp) is the same code as on the
 # nRF52 DK prototype, the EFR32 board and the simulator; this directory is
 # only the port: board pins (boards/*.overlay), hal.h (src/hal_ncs.c), the
-# Zephyr Bluetooth peripheral (src/ble_periph.c) and the console (src/main.c).
-# Steps: docs/ble/nrf54l15-lock.md.
+# Zephyr Bluetooth peripheral (src/ble_periph.c), card reader and keypad
+# (src/periph_ncs.c) and the console (src/main.c).
+# Bench guide: docs/ble/nrf54l15-dk-lock-bench.md.
 cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(smartlock_lock_ncs C)
@@ -21,6 +22,7 @@ target_sources(app PRIVATE
   src/ble_periph.c
   src/hal_ncs.c
   src/console.c
+  src/periph_ncs.c
   ${LOCK}/core/lock_core.c
   ${LOCK}/credential/credential.c
   ${LOCK}/credential/offline_pwd.c
@@ -30,6 +32,7 @@ target_sources(app PRIVATE
   ${LOCK}/ble/ble_link.c
   ${LOCK}/ble/ble_node.c
   ${LOCK}/drivers/keypad.c
+  ${LOCK}/drivers/fm17550.c
   ${SLP}/src/app.c
   ${SLP}/src/ble.c
   ${SLP}/src/frame.c

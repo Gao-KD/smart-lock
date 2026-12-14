@@ -3,13 +3,16 @@
  * bench), nRF Connect SDK / Zephyr: the portable lock (app/lock_main_ble.c:
  * lock_app + ble_node + keypad) on the Zephyr Bluetooth host and the
  * SoftDevice Controller (ble_periph.c), the DK's buttons and LEDs
- * (board.h, the board overlay) and a serial console that stands in for the
- * card reader and the keypad. Same console commands as the nRF52 DK
- * prototype (port/nrf52/main.c), so docs/ble/dk-lock-prototype.md applies.
+ * (board.h, the board overlay), an RC522 card reader and a 4x3 membrane
+ * keypad when wired (periph_ncs.c), and a serial console that can also
+ * stand in for both. Same console commands as the nRF52 DK prototype
+ * (port/nrf52/main.c), so docs/ble/dk-lock-prototype.md applies.
+ * Bench guide for this board: docs/ble/nrf54l15-dk-lock-bench.md.
  *
- * Not the production lock: no reader, no low-power tuning (the DK runs
- * from USB), credentials kept in RAM only, keys typed in or derived from
- * the demo master key. Production notes: docs/ble/nrf54l15-lock.md.
+ * Not the production lock: reader polled (no LPCD), no low-power tuning
+ * (the DK runs from USB), credentials kept in RAM only, keys typed in or
+ * derived from the demo master key. Production notes:
+ * docs/ble/nrf54l15-lock.md.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +27,7 @@
 #include "hal.h"
 #include "hal_ncs.h"
 #include "lock_main_ble.h"
+#include "periph_ncs.h"
 #include "slp/ble.h"
 #include "slp/crypto_host.h"
 
@@ -256,6 +260,7 @@ static void help(void)
     LOG("  door open|closed | knob on|off | tamper | mechkey | batt <mV> | status");
     LOG("modules:");
     LOG("  motor engage|release      drive the clutch motor once (DRV8833)");
+    LOG("  nfc                       card reader state (RC522); cards and keys are logged as they come");
     LOG("  voice <track> | vol <0-30>  play /MP3/<track>.mp3 on the DFPlayer, set its volume");
 }
 
@@ -333,6 +338,8 @@ static void cli(char *line, uint32_t now)
         restart();
     } else if (!strcmp(c, "reboot")) {
         restart();
+    } else if (!strcmp(c, "nfc")) {
+        nfc_ncs_status();
     } else if (!started) {
         LOG("not provisioned yet: 'sim ...' or eui/klink/kapp/bind, then 'save' ('help')");
     } else if (!strcmp(c, "card") && argc == 2) {
@@ -375,6 +382,7 @@ static void cli(char *line, uint32_t now)
         hal_ncs_voice_volume((uint8_t)strtoul(argv[1], NULL, 10));
     } else if (!strcmp(c, "status")) {
         status();
+        nfc_ncs_status();
     } else {
         ok = false;
     }
@@ -458,13 +466,30 @@ static void door_sensor(uint32_t now)
     }
 }
 
+/* RC522 and the 4x3 keypad (periph_ncs.c): the same entry points as the
+ * console's `card` and `pin`. Scanned before provisioning too, so the
+ * wiring can be checked on a fresh board (the lock ignores them then). */
+static void reader_and_keypad(uint32_t now)
+{
+    uint16_t keys;
+    if (keymatrix_scan(now, &keys) && started) {
+        lock_main_keys(&lm, keys, now);
+        next_wake = now;
+    }
+    uint8_t uid[10], len;
+    if (nfc_ncs_poll(now, uid, &len) && started) {
+        lock_main_card(&lm, uid, len, now);
+        next_wake = now;
+    }
+}
+
 /* ---------------- main ---------------- */
 
 /* Given by Bluetooth callbacks and the console: run the loop now. */
 static K_SEM_DEFINE(wake_sem, 0, 1);
 static void wake(void) { k_sem_give(&wake_sem); }
 
-#define POLL_MS 20u /* buttons and door sensor are polled (debounce) */
+#define POLL_MS 20u /* buttons, door sensor and keypad are polled (debounce) */
 
 int main(void)
 {
@@ -472,9 +497,11 @@ int main(void)
     LOG("smart-lock BLE lock prototype, " BOARD_NAME);
     for (int i = 0; i < 4; i++) gpio_pin_configure_dt(&btn[i], GPIO_INPUT);
     gpio_pin_configure_dt(&door, GPIO_INPUT);
+    keymatrix_init();
 
     if (hal_ncs_init() != 0) LOG("board init incomplete: storage may not work");
     if (ble_periph_init(&lm, wake) != 0) LOG("Bluetooth not available");
+    (void)nfc_ncs_init();
 
     memset(&id, 0, sizeof(id));
     if (hal_nvm_read(NVM_IDENTITY, &id, sizeof(id)) == (int)sizeof(id) && id.magic == IDENT_MAGIC && id.eui) {
@@ -495,6 +522,7 @@ int main(void)
         }
         buttons(now);
         door_sensor(now);
+        reader_and_keypad(now);
         if (started) {
             if (ble_periph_process(now)) next_wake = now;
             if ((int32_t)(now - next_wake) >= 0) next_wake = lock_main_tick(&lm, now);

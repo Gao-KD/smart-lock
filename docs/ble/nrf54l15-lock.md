@@ -3,6 +3,7 @@
 Nordic 现在主推 nRF54L 系列。这篇文档回答三件事：nRF54L15 和现在用的 nRF52840 有什么区别；门锁和网关分别该不该换；如果换，开发板原型和量产主板怎么做。
 
 - DK 原型的代码：`firmware/lock/port/ncs`（nRF Connect SDK / Zephyr，板子 nRF54L15 DK，PCA10156）
+- **门锁开发板上手、接线和逐项测试**：[nrf54l15-dk-lock-bench.md](nrf54l15-dk-lock-bench.md)（采购清单、Board Configurator 设置、引脚总表、RC522 读卡和 4x3 键盘）
 - 门锁逻辑、协议、平台都不改，和 nRF52 DK 原型、EFR32 主板、模拟器是同一份代码
 - 433 MHz 版门锁不受影响，继续用 EFR32FG28（nRF54L15 没有 Sub-GHz 射频）
 
@@ -107,19 +108,21 @@ nRF54L15 DK 的按键和 LED 从 0 开始编号（nRF52 DK 从 1 开始），功
 | LED2 | P2.07 | 短闪：开门成功 | LED3 |
 | LED3 | P1.14 | 常亮：未绑定；长闪：拒绝/告警 | LED4 |
 
-外接模块（可选，和 nRF52840 DK 原型同样的模块，接线位置不同）：
+外接模块（可选）。完整接线、引脚总表和测试步骤见 [nrf54l15-dk-lock-bench.md](nrf54l15-dk-lock-bench.md)，这里只列要点：
 
 | 模块 | 模块引脚 | 接 DK | 说明 |
 | --- | --- | --- | --- |
 | DRV8833 电机驱动 | AIN1 / AIN2 / SLP | P2.06 / P2.08 / P2.10 | 这三个是跟踪调试脚，不用跟踪时空闲；VM 接 5 V 或电池，GND 共地 |
 | MC-38 门磁 | 一端 | P1.12 | 另一端接 GND；内部上拉，低 = 门关；接上并读到“关”以后接管 Button 1 |
 | DFPlayer Mini | RX | P1.11（串 1 kΩ） | UARTE21 只发不收，9600 波特；VCC 接 5 V，喇叭接 SPK1/SPK2；TF 卡放 `/MP3/0001.mp3` 起的语音（`firmware/tools/make_voice.sh`） |
+| RC522 读卡 | SDA / SCK / MOSI / MISO | P2.05 / P2.01 / P2.02 / P2.04 | SPIM00 4 MHz；RST 接 3.3 V，IRQ 不接（轮询）；要在 Board Configurator 关外部存储 |
+| 4x3 矩阵键盘 | R1–R4 / C1–C3 | P1.06、P1.07、P2.00、P2.03 / P0.00、P0.02、P0.03 | 要关 VCOM1 和 VCOM0 流控 |
 
 引脚定义在 `firmware/lock/port/ncs/boards/nrf54l15dk_nrf54l15_cpuapp.overlay`，改接线只改这个文件。
 
 ### 4.4 资源占用
 
-NCS v3.4.3 编译结果：Flash 157 KB / 1524 KB（10%），RAM 87 KB / 256 KB（33%）。凭证库按 1000 条编译（和 nRF52840 DK 一样）。
+NCS v3.4.3 编译结果（含 RC522 和键盘）：Flash 158 KB / 1524 KB（10%），RAM 87 KB / 256 KB（33%）。凭证库按 1000 条编译（和 nRF52840 DK 一样）。
 
 ## 5. 从 nRF5 SDK 移植到 NCS 的对照表
 
@@ -239,7 +242,7 @@ DK 原型为了好调试，没做下面这些。量产板需要：
 | --- | --- |
 | `firmware/lock/port/ncs` 在 NCS v3.4.3 + Zephyr SDK 1.0.1 下编译通过（`nrf54l15dk/nrf54l15/cpuapp`），无警告（板级自带的 `NRF_PLATFORM_LUMOS` 弃用提示除外） | 已验证 |
 | 上 DK 实测：广播、网关连接认证、开门、记录上报、存储掉电保持 | **未验证**，手上没有 nRF54L15 DK |
-| DFPlayer、DRV8833、门磁在 nRF54L15 DK 上的电平和时序 | 未验证（逻辑和 nRF52840 DK 版相同） |
+| DFPlayer、DRV8833、门磁、RC522、4x3 键盘在 nRF54L15 DK 上的电平和时序 | 未验证（测试步骤见 [nrf54l15-dk-lock-bench.md](nrf54l15-dk-lock-bench.md)） |
 | 6.2 引脚表 | 按 Nordic 引脚规划指南和 DK 设计整理，画板前要对照数据手册复核 |
 | 功耗、成本数字 | 来自数据手册和分销商报价，未实测 |
 
