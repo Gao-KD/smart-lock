@@ -14,6 +14,8 @@
 #include "slp/crypto_host.h"
 #include "slp/frame.h"
 #include "slp/secure.h"
+#include "slp/ops.h"
+#include "slp/sha256.h"
 #include "unit.h"
 
 #define K_LINK     1u
@@ -175,7 +177,7 @@ static const ble_node_ops_t ops = { .send = f_send, .adv = f_adv, .disconnect = 
                                     .conn_params = f_params, .persist_binding = f_bind };
 
 /* phone side */
-static uint8_t ph_rx[64];
+static uint8_t ph_rx[256];
 static size_t ph_rx_len;
 static int ph_drops;
 static void f_ph_send(void *c, const uint8_t *d, size_t n) { (void)c; memcpy(ph_rx, d, n); ph_rx_len = n; }
@@ -791,6 +793,695 @@ static void test_adv_vector(void)
     CHECK(slb_adv_verify(50, &a) != SLP_OK);
 }
 
+/* ================= protocol v1.1 ================= */
+
+static void unhex(const char *h, uint8_t *out, size_t *n)
+{
+    size_t k = 0;
+    while (h[0] && h[1]) {
+        if (h[0] == ' ') { h++; continue; }
+        unsigned v;
+        sscanf(h, "%2x", &v);
+        out[k++] = (uint8_t)v;
+        h += 2;
+    }
+    *n = k;
+}
+
+/* docs/ble/lock-protocol.md 22.2: N4, N5, N7 (hash) */
+static void test_v11_vectors(void)
+{
+    static const uint8_t ka[] = "fedcba9876543210";
+    const uint64_t eui = 0x5A00000000010203ull;
+    slp_host_key_set(60, ka);
+    uint8_t pub[9], raw[16], mac[8], b[256];
+    size_t n;
+    make_pub(pub, 90001, 1764662400u, SLB_TOKEN_F_MAINT);
+    unhex("915f0100809c2e6910", b, &n);
+    CHECK(memcmp(pub, b, 9) == 0);
+    CHECK_EQ(slb_phone_key(60, eui, pub, raw), SLP_OK);
+    unhex("a09f7bb22ab6e919c1971995b70b33b3", b, &n);
+    CHECK(memcmp(raw, b, 16) == 0);
+    slp_key_handle_t kh;
+    CHECK_EQ(slp_key_session_import(raw, &kh), SLP_OK);
+    uint8_t nl[8], np[8];
+    for (int i = 0; i < 8; i++) { nl[i] = (uint8_t)(0xA0 + i); np[i] = (uint8_t)(0xB0 + i); }
+    CHECK_EQ(slb_phone_maint_proof(kh, eui, pub, nl, np, mac), SLP_OK);
+    unhex("aa95b3847d592dc6", b, &n);
+    CHECK(memcmp(mac, b, 8) == 0);
+    CHECK_EQ(slb_phone_result_mac(kh, eui, 0, nl, np, mac), SLP_OK);
+    unhex("1256abe9", b, &n);
+    CHECK(memcmp(mac, b, 4) == 0);
+    slp_key_session_destroy(kh);
+
+    /* N5: RELAY_DOWN carries the ordinary downlink ciphertext */
+    unhex("0550b90b00003c4b2d691c3c5fb42e2b6321", b, &n);
+    size_t plain;
+    CHECK_EQ(b[0], SLB_PH_RELAY_DOWN);
+    CHECK_EQ(slp_app_open_down(60, eui, b + 1, n - 1, &plain), SLP_OK);
+    CHECK_EQ(b[1], SLP_CMD_STATUS);
+    CHECK_EQ(slp_le32(b + 2), 3001u);
+
+    /* N7 OTA_HASH = SHA-256("smart-lock demo image"); also FIPS "abc" */
+    uint8_t h[SLP_SHA256_LEN];
+    slp_sha256_t sh;
+    slp_sha256_init(&sh);
+    slp_sha256_update(&sh, "smart-lock demo image", 21);
+    slp_sha256_final(&sh, h);
+    unhex("0827a8ed8803a20713b2d4e8f97ab3d7519a232afc25adb919efde22b98eab6b", b, &n);
+    CHECK(memcmp(h, b, 32) == 0);
+    slp_sha256_init(&sh);
+    slp_sha256_update(&sh, "abc", 3);
+    slp_sha256_final(&sh, h);
+    unhex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", b, &n);
+    CHECK(memcmp(h, b, 32) == 0);
+}
+
+/* ---- device side of v1.1: RAM update slot, reboot counters ---- */
+
+static uint8_t slot[8192];
+static uint32_t slot_pos;
+static int ota_applied, ota_confirmed, ota_reboots, sys_reboots, erased, selftest_rc;
+static uint8_t erased_scope;
+
+static uint32_t o_size(void *c) { (void)c; return sizeof(slot); }
+static int o_open(void *c, uint32_t off) { (void)c; slot_pos = off; return 0; }
+static int o_write(void *c, const uint8_t *d, size_t n)
+{
+    (void)c;
+    if (slot_pos + n > sizeof(slot)) return -1;
+    memcpy(slot + slot_pos, d, n);
+    slot_pos += (uint32_t)n;
+    return 0;
+}
+static int o_flush(void *c) { (void)c; return 0; }
+static int o_read(void *c, uint32_t off, uint8_t *b, size_t n) { (void)c; memcpy(b, slot + off, n); return 0; }
+static void o_apply(void *c) { (void)c; ota_applied++; }
+static void o_confirm(void *c) { (void)c; ota_confirmed++; }
+static int o_selftest(void *c) { (void)c; return selftest_rc; }
+static void o_reboot(void *c) { (void)c; ota_reboots++; }
+static const lock_ota_ops_t ram_ota = { .slot_size = o_size, .open = o_open, .write = o_write, .flush = o_flush,
+                                        .read = o_read, .apply = o_apply, .confirm = o_confirm,
+                                        .selftest = o_selftest, .reboot = o_reboot };
+static void s_reboot(void *c) { (void)c; sys_reboots++; }
+static void s_erase(void *c, uint8_t scope) { (void)c; erased++; erased_scope = scope; }
+
+static ble_node_sys_t sysd = { .fw_ver = { 1, 2, 0, 7 }, .hw_ver = 3, .model = "SL-DK54",
+                               .reset_cause = 1, .reboot = s_reboot, .factory_erase = s_erase, .ota = &ram_ota };
+
+/* A (re)boot: NVM kept unless fresh. */
+static void v11_boot(bool fresh, const uint8_t ver[4], bool bound)
+{
+    static const uint8_t kl[] = "link-key-0123456", ka[] = "app--key-0123456";
+    if (fresh) {
+        hal_host_reset();
+        ota_applied = ota_confirmed = ota_reboots = sys_reboots = erased = selftest_rc = 0;
+    }
+    slp_host_key_set(K_LINK, kl);
+    slp_host_key_set(K_APP, ka);
+    slp_host_key_set(HAL_HOST_APP_KEY, ka);
+    memset(&fk, 0, sizeof(fk));
+    memcpy(sysd.fw_ver, ver, 4);
+    lock_app_init(&app);
+    ble_node_init(&node, cur_ops, NULL, LOCK_EUI, &app, K_LINK, K_APP, 42, 0x2000);
+    ble_node_set_sys(&node, &sysd, NULL, 0);
+    if (bound) {
+        ble_gw_t g[2] = { { GW1_EUI, { 1, 1, 1, 1, 1, 0xC1 }, SLB_ROLE_PRIMARY },
+                          { GW2_EUI, { 2, 2, 2, 2, 2, 0xC2 }, SLB_ROLE_BACKUP } };
+        ble_node_bind(&node, g, 2, 0);
+    } else {
+        ble_node_bind(&node, NULL, 0, 0);
+    }
+}
+
+/* Acknowledges every uplink until the lock has nothing left to send. */
+static void v11_ack_all(uint32_t now)
+{
+    for (int k = 0; k < 40 && (node.upq.count || node.app->evq_count || node.upq.inflight); k++) {
+        if (node.upq.inflight) {
+            gw_ack(node.upq.seq, now);
+        } else {
+            ble_node_tick(&node, now);
+        }
+    }
+}
+
+static uint32_t v11_msgid = 9000;
+
+/* Sends one platform command through the gateway; returns its RSP_RESULT
+ * plaintext in rsp (length), and the uplink SEQ to ACK. */
+static size_t v11_cmd(slp_app_writer_t *w, uint8_t *m, uint8_t *rsp, uint8_t *seq_out, uint32_t now)
+{
+    size_t sl;
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m, w->len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    v11_ack_all(now);
+    fk.nframes = 0;
+    gw_send(SLP_FT_DATA, true, ++gw_seq, SLP_ADDR_NONE, 0, K_LINK, m, sl, now);
+    for (int i = 0; i < fk.nframes; i++) {
+        slp_app_hdr_t h;
+        size_t ml;
+        uint8_t seq;
+        if (uplink_cmd(i, &seq, &h, rsp, &ml) == SLP_RSP_RESULT) {
+            if (seq_out) *seq_out = seq;
+            return ml;
+        }
+    }
+    return 0;
+}
+
+static void v11_begin(slp_app_writer_t *w, uint8_t *m, uint8_t cmd, uint32_t expires)
+{
+    slp_app_hdr_t h = { .cmd = cmd, .msg_id = ++v11_msgid, .expires_at = expires };
+    slp_app_begin(w, m, SLP_MAX_FRAME_LEN, &h);
+}
+
+static int v11_tlv(const uint8_t *rsp, size_t len, uint8_t type, const uint8_t **v)
+{
+    slp_app_reader_t r;
+    slp_app_hdr_t h;
+    uint8_t l;
+    if (slp_app_parse(&r, rsp, len, &h) != SLP_OK || slp_app_find(&r, type, v, &l) != 1) return -1;
+    return l;
+}
+
+static uint8_t v11_result(const uint8_t *rsp, size_t len)
+{
+    const uint8_t *v;
+    return v11_tlv(rsp, len, SLP_TLV_RESULT, &v) == 1 ? v[0] : 0xFF;
+}
+
+static void test_v11_queries(void)
+{
+    static const uint8_t v[4] = { 1, 2, 0, 7 };
+    v11_boot(true, v, true);
+    connect_and_auth(ADDR1, 100);
+    CHECK(ble_node_ready(&node));
+    uint8_t m[SLP_MAX_FRAME_LEN], rsp[SLP_MAX_FRAME_LEN];
+    slp_app_writer_t w;
+    const uint8_t *tv;
+
+    v11_begin(&w, m, SLP_CMD_DEV_INFO, 0);
+    size_t n = v11_cmd(&w, m, rsp, NULL, 200);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_FW_VER, &tv), 4);
+    CHECK(memcmp(tv, v, 4) == 0);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_MODEL, &tv), 7);
+    CHECK(memcmp(tv, "SL-DK54", 7) == 0);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_BIND_STATE, &tv), 1);
+    CHECK_EQ(tv[0], 1);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_OTA_SIZE, &tv), 4);
+    CHECK_EQ(slp_le32(tv), sizeof(slot));
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_CFG_BLE_GW, &tv), 15);
+
+    v11_begin(&w, m, SLP_CMD_CONFIG_GET, 0);
+    n = v11_cmd(&w, m, rsp, NULL, 300);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_CFG_AUTOLOCK_S, &tv), 2);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_CFG_HEARTBEAT_S, &tv), 2);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_CFG_TZ_OFFSET, &tv), 2);
+
+    /* a card added, then asked for */
+    const uint8_t uid[4] = { 0xDE, 0xAD, 0xBE, 0xEF };
+    v11_begin(&w, m, SLP_CMD_CRED_ADD, 0);
+    slp_app_put_u8(&w, SLP_TLV_CRED_TYPE, SLP_CRED_CARD_UID);
+    slp_app_put(&w, SLP_TLV_CRED_ID, uid, 4);
+    slp_app_put_u32(&w, SLP_TLV_USER_ID, 4242);
+    n = v11_cmd(&w, m, rsp, NULL, 400);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    v11_begin(&w, m, SLP_CMD_CRED_QUERY, 0);
+    slp_app_put_u8(&w, SLP_TLV_CRED_TYPE, SLP_CRED_CARD_UID);
+    slp_app_put(&w, SLP_TLV_CRED_ID, uid, 4);
+    n = v11_cmd(&w, m, rsp, NULL, 500);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    const uint8_t other[4] = { 1, 2, 3, 4 };
+    v11_begin(&w, m, SLP_CMD_CRED_QUERY, 0);
+    slp_app_put_u8(&w, SLP_TLV_CRED_TYPE, SLP_CRED_CARD_UID);
+    slp_app_put(&w, SLP_TLV_CRED_ID, other, 4);
+    n = v11_cmd(&w, m, rsp, NULL, 600);
+    CHECK(v11_result(rsp, n) != SLP_RESULT_OK);
+    v11_begin(&w, m, SLP_CMD_CRED_QUERY, 0);
+    slp_app_put_u32(&w, SLP_TLV_USER_ID, 4242);
+    n = v11_cmd(&w, m, rsp, NULL, 700);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_COUNT, &tv), 2);
+    CHECK_EQ(tv[0], 1);
+}
+
+static void test_v11_experience_mode(void)
+{
+    static const uint8_t v[4] = { 1, 2, 0, 7 };
+    v11_boot(true, v, false);
+    CHECK(app.install_mode);
+    const uint8_t uid[4] = { 9, 9, 9, 9 };
+    CHECK_EQ(lock_app_access(&app, SLP_CRED_CARD_UID, uid, 4), SLP_RESULT_OK);
+    lock_core_relock_now(&app.core);
+    const uint8_t *pin = (const uint8_t *)"123456";
+    CHECK_EQ(lock_app_keypad(&app, pin, 6), SLP_RESULT_OK);
+    lock_core_relock_now(&app.core);
+    /* bound: experience mode is over */
+    ble_gw_t g[1] = { { GW1_EUI, { 1, 1, 1, 1, 1, 0xC1 }, SLB_ROLE_PRIMARY } };
+    ble_node_bind(&node, g, 1, 10);
+    CHECK(!app.install_mode);
+    CHECK(lock_app_access(&app, SLP_CRED_CARD_UID, uid, 4) != SLP_RESULT_OK);
+    CHECK(lock_app_keypad(&app, pin, 6) != SLP_RESULT_OK);
+}
+
+static void test_v11_factory_reset(void)
+{
+    static const uint8_t v[4] = { 1, 2, 0, 7 };
+    v11_boot(true, v, true);
+    connect_and_auth(ADDR1, 100);
+    uint8_t m[SLP_MAX_FRAME_LEN], rsp[SLP_MAX_FRAME_LEN], seq;
+    slp_app_writer_t w;
+
+    /* without EXPIRES_AT: refused */
+    v11_begin(&w, m, SLP_CMD_FACTORY_RESET, 0);
+    slp_app_put_u32(&w, SLP_TLV_AUTH_NO, 5);
+    slp_app_put_u8(&w, SLP_TLV_RESET_SCOPE, SLP_RESET_ALL);
+    size_t n = v11_cmd(&w, m, rsp, NULL, 200);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_BAD_PARAM);
+
+    v11_begin(&w, m, SLP_CMD_FACTORY_RESET, 0x665E1000u + 300);
+    slp_app_put_u32(&w, SLP_TLV_AUTH_NO, 5);
+    slp_app_put_u8(&w, SLP_TLV_RESET_SCOPE, SLP_RESET_ALL);
+    n = v11_cmd(&w, m, rsp, &seq, 300);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(app.sys.auth_no, 5u);
+    CHECK_EQ(app.sys.reset_pending, SLP_RESET_ALL);
+    ble_node_tick(&node, 400);
+    CHECK_EQ(sys_reboots, 0); /* result not acknowledged yet */
+    gw_ack(seq, 500);
+    ble_node_tick(&node, 500);
+    CHECK_EQ(sys_reboots, 1);
+    CHECK_EQ(erased, 1);
+    CHECK_EQ(erased_scope, SLP_RESET_ALL);
+    CHECK_EQ(app.sys.reset_pending, 0);
+    CHECK(app.install_mode);
+    CHECK_EQ(node.link.ngw, 0);
+    CHECK_EQ(fk.nbound, 0);
+
+    /* after the restart AUTH_NO is remembered: a replay is refused */
+    v11_boot(false, v, true);
+    CHECK_EQ(app.sys.auth_no, 5u);
+    connect_and_auth(ADDR1, 100);
+    v11_begin(&w, m, SLP_CMD_FACTORY_RESET, 0x665E1000u + 300);
+    slp_app_put_u32(&w, SLP_TLV_AUTH_NO, 5);
+    slp_app_put_u8(&w, SLP_TLV_RESET_SCOPE, SLP_RESET_ALL);
+    n = v11_cmd(&w, m, rsp, NULL, 200);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_DENIED);
+
+    /* power cut between the result and the reset: finished at boot */
+    v11_begin(&w, m, SLP_CMD_FACTORY_RESET, 0x665E1000u + 300);
+    slp_app_put_u32(&w, SLP_TLV_AUTH_NO, 6);
+    slp_app_put_u8(&w, SLP_TLV_RESET_SCOPE, SLP_RESET_CREDS);
+    n = v11_cmd(&w, m, rsp, NULL, 300);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    erased = 0;
+    v11_boot(false, v, true); /* no tick: the "power cut" */
+    CHECK_EQ(erased, 1);
+    CHECK_EQ(erased_scope, SLP_RESET_CREDS);
+    CHECK_EQ(app.sys.reset_pending, 0);
+    CHECK_EQ(app.sys.auth_no, 6u);
+}
+
+static void v11_ota_chunk(uint32_t id, uint32_t off, const uint8_t *d, size_t len, uint32_t now)
+{
+    uint8_t pl[1 + 6 + 104];
+    pl[0] = SLB_MAC_OTA_DATA;
+    pl[1] = (uint8_t)id;
+    pl[2] = (uint8_t)(id >> 8);
+    for (int i = 0; i < 4; i++) pl[3 + i] = (uint8_t)(off >> (8 * i));
+    memcpy(pl + 7, d, len);
+    gw_send(SLP_FT_MAC_CMD, false, ++gw_seq, SLP_ADDR_NONE, 0, K_LINK, pl, 7 + len, now);
+}
+
+/* Last OTA_ACK the lock sent: status, next_offset. */
+static int v11_last_ack(uint32_t *next)
+{
+    for (int i = fk.nframes - 1; i >= 0; i--) {
+        uint8_t buf[SLP_MAX_FRAME_LEN];
+        slp_frame_t f;
+        if (gw_open(i, &f, buf) == SLP_OK && f.type == SLP_FT_MAC_CMD && f.payload[0] == SLB_MAC_OTA_ACK) {
+            *next = slp_le32(f.payload + 3);
+            return f.payload[7];
+        }
+    }
+    return -1;
+}
+
+/* Count of EVT_OTA uplinks with this state among the frames. */
+static int v11_ota_events(uint8_t state)
+{
+    int c = 0;
+    for (int i = 0; i < fk.nframes; i++) {
+        uint8_t msg[SLP_MAX_FRAME_LEN];
+        size_t ml;
+        slp_app_hdr_t h;
+        const uint8_t *tv;
+        if (uplink_cmd(i, NULL, &h, msg, &ml) == SLP_EVT_OTA && v11_tlv(msg, ml, SLP_TLV_OTA_STATE, &tv) == 1 &&
+            tv[0] == state) {
+            c++;
+        }
+    }
+    return c;
+}
+
+static size_t v11_ota_begin(uint32_t id, const uint8_t ver[4], uint32_t size, const uint8_t *hash, uint8_t *rsp,
+                            uint32_t now)
+{
+    uint8_t m[SLP_MAX_FRAME_LEN];
+    slp_app_writer_t w;
+    v11_begin(&w, m, SLP_CMD_OTA_BEGIN, 0);
+    slp_app_put_u32(&w, SLP_TLV_OTA_ID, id);
+    slp_app_put(&w, SLP_TLV_FW_VER, ver, 4);
+    slp_app_put_u32(&w, SLP_TLV_OTA_SIZE, size);
+    slp_app_put(&w, SLP_TLV_OTA_HASH, hash, 32);
+    return v11_cmd(&w, m, rsp, NULL, now);
+}
+
+static void test_v11_ota(void)
+{
+    static const uint8_t v_old[4] = { 1, 2, 0, 7 }, v_new[4] = { 1, 3, 0, 0 };
+    static uint8_t img[5000];
+    for (size_t i = 0; i < sizeof(img); i++) img[i] = (uint8_t)(i * 7 + 3);
+    uint8_t hash[32];
+    slp_sha256_t sh;
+    slp_sha256_init(&sh);
+    slp_sha256_update(&sh, img, sizeof(img));
+    slp_sha256_final(&sh, hash);
+
+    v11_boot(true, v_old, true);
+    connect_and_auth(ADDR1, 100);
+    v11_ack_all(150);
+    uint8_t rsp[SLP_MAX_FRAME_LEN], m[SLP_MAX_FRAME_LEN];
+    const uint8_t *tv;
+    uint32_t next;
+
+    /* too big for the slot */
+    size_t n = v11_ota_begin(7, v_new, sizeof(slot) + 1, hash, rsp, 200);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_BAD_PARAM);
+    n = v11_ota_begin(7, v_new, sizeof(img), hash, rsp, 210);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_OTA_OFFSET, &tv), 4);
+    CHECK_EQ(slp_le32(tv), 0u);
+    v11_ack_all(220);
+
+    /* 4200 bytes, then the power goes */
+    uint32_t t = 300;
+    for (uint32_t off = 0; off < 4200; off += 100) {
+        fk.nframes = 0;
+        v11_ota_chunk(7, off, img + off, 100, t++);
+    }
+    CHECK_EQ(fk.latency, 0); /* fast while the image flows */
+    v11_boot(false, v_old, true);
+    connect_and_auth(ADDR1, 100);
+    v11_ack_all(150);
+    n = v11_ota_begin(7, v_new, sizeof(img), hash, rsp, 200);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_OTA_OFFSET, &tv), 4);
+    CHECK_EQ(slp_le32(tv), 4096u); /* resumes at the persisted 4 KB boundary */
+    v11_ack_all(210);
+
+    /* a chunk out of order: GAP with the expected offset */
+    fk.nframes = 0;
+    v11_ota_chunk(7, 4196, img + 4196, 100, 300);
+    CHECK_EQ(v11_last_ack(&next), SLB_OTA_ACK_GAP);
+    CHECK_EQ(next, 4096u);
+    /* wrong session id: STALE */
+    fk.nframes = 0;
+    v11_ota_chunk(8, 4096, img + 4096, 100, 301);
+    CHECK_EQ(v11_last_ack(&next), SLB_OTA_ACK_STALE);
+    for (uint32_t off = 4096; off < sizeof(img); off += 104) {
+        uint32_t len = sizeof(img) - off < 104 ? (uint32_t)(sizeof(img) - off) : 104u;
+        fk.nframes = 0;
+        v11_ota_chunk(7, off, img + off, len, t++);
+    }
+    CHECK_EQ(v11_last_ack(&next), SLB_OTA_ACK_DONE);
+    CHECK_EQ(next, sizeof(img));
+    fk.nframes = 0;
+    ble_node_tick(&node, t);
+    CHECK_EQ(v11_ota_events(SLP_OTA_RECEIVED), 1);
+    v11_ack_all(t);
+
+    /* apply: hash checked, then the restart waits for a quiet door */
+    slp_app_writer_t w;
+    lock_app_door(&app, true);
+    v11_begin(&w, m, SLP_CMD_OTA_APPLY, 0);
+    slp_app_put_u32(&w, SLP_TLV_OTA_ID, 7);
+    n = v11_cmd(&w, m, rsp, NULL, t);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    CHECK_EQ(node.ota.nv.state, SLP_OTA_VERIFIED);
+    v11_ack_all(t + 10);
+    ble_node_tick(&node, t + 1000);
+    CHECK_EQ(node.ota.nv.state, SLP_OTA_VERIFIED); /* door open: wait */
+    lock_app_door(&app, false);
+    fk.nframes = 0;
+    ble_node_tick(&node, t + 2000);
+    CHECK_EQ(node.ota.nv.state, SLP_OTA_APPLYING);
+    CHECK_EQ(ota_applied, 0); /* waits for the gateway's ACK */
+    v11_ack_all(t + 2100);
+    CHECK_EQ(v11_ota_events(SLP_OTA_APPLYING), 1);
+    ble_node_tick(&node, t + 2200);
+    CHECK_EQ(ota_applied, 1);
+
+    /* the bootloader started the new image: confirmed once the gateway is back */
+    v11_boot(false, v_new, true);
+    CHECK(node.ota.confirm_pending);
+    ble_node_tick(&node, 50);
+    CHECK_EQ(ota_confirmed, 0);
+    connect_and_auth(ADDR1, 100);
+    fk.nframes = 0;
+    ble_node_tick(&node, 200);
+    CHECK_EQ(ota_confirmed, 1);
+    CHECK_EQ(node.ota.nv.state, SLP_OTA_CONFIRMED);
+    v11_ack_all(300);
+    CHECK_EQ(v11_ota_events(SLP_OTA_CONFIRMED), 1);
+    /* the same OTA_BEGIN again: already running it */
+    n = v11_ota_begin(7, v_new, sizeof(img), hash, rsp, 400);
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_OTA_OFFSET, &tv), 4);
+    CHECK_EQ(slp_le32(tv), sizeof(img));
+}
+
+static void test_v11_ota_rollback_and_bad_hash(void)
+{
+    static const uint8_t v_old[4] = { 1, 2, 0, 7 }, v_new[4] = { 1, 3, 0, 0 };
+    static uint8_t img[1000];
+    memset(img, 0x5A, sizeof(img));
+    uint8_t hash[32], rsp[SLP_MAX_FRAME_LEN], m[SLP_MAX_FRAME_LEN];
+    slp_sha256_t sh;
+    slp_sha256_init(&sh);
+    slp_sha256_update(&sh, img, sizeof(img));
+    slp_sha256_final(&sh, hash);
+    uint32_t next;
+    slp_app_writer_t w;
+
+    v11_boot(true, v_old, true);
+    connect_and_auth(ADDR1, 100);
+    v11_ack_all(150);
+    size_t n = v11_ota_begin(9, v_new, sizeof(img), hash, rsp, 200);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    v11_ack_all(210);
+    for (uint32_t off = 0; off < sizeof(img); off += 100) {
+        fk.nframes = 0;
+        v11_ota_chunk(9, off, img + off, 100, 300 + off);
+    }
+    CHECK_EQ(v11_last_ack(&next), SLB_OTA_ACK_DONE);
+    v11_ack_all(1400);
+    slot[10] ^= 1; /* flash corrupted */
+    v11_begin(&w, m, SLP_CMD_OTA_APPLY, 0);
+    slp_app_put_u32(&w, SLP_TLV_OTA_ID, 9);
+    n = v11_cmd(&w, m, rsp, NULL, 1500);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_VERIFY_FAIL);
+    CHECK_EQ(node.ota.nv.state, SLP_OTA_FAILED);
+    v11_ack_all(1600);
+    /* the same OTA_BEGIN downloads again from 0 */
+    n = v11_ota_begin(9, v_new, sizeof(img), hash, rsp, 1700);
+    const uint8_t *tv;
+    CHECK_EQ(v11_tlv(rsp, n, SLP_TLV_OTA_OFFSET, &tv), 4);
+    CHECK_EQ(slp_le32(tv), 0u);
+    v11_ack_all(1710);
+    for (uint32_t off = 0; off < sizeof(img); off += 100) {
+        fk.nframes = 0;
+        v11_ota_chunk(9, off, img + off, 100, 1800 + off);
+    }
+    v11_ack_all(2900);
+    v11_begin(&w, m, SLP_CMD_OTA_APPLY, 0);
+    slp_app_put_u32(&w, SLP_TLV_OTA_ID, 9);
+    n = v11_cmd(&w, m, rsp, NULL, 3000);
+    CHECK_EQ(v11_result(rsp, n), SLP_RESULT_OK);
+    v11_ack_all(3010);
+    ble_node_tick(&node, 3100);
+    ble_node_tick(&node, 7000);
+    CHECK_EQ(ota_applied, 1);
+
+    /* new image fails its self-test: restarted unconfirmed, old image reports */
+    v11_boot(false, v_new, true);
+    selftest_rc = -1;
+    ble_node_tick(&node, LOCK_OTA_CONFIRM_MS); /* no gateway for 10 min */
+    CHECK_EQ(ota_confirmed, 0);
+    CHECK_EQ(ota_reboots, 1);
+    selftest_rc = 0;
+    v11_boot(false, v_old, true);
+    CHECK_EQ(node.ota.nv.state, SLP_OTA_ROLLED_BACK);
+    CHECK_EQ(node.ota.nv.reason, LOCK_OTA_R_SELFTEST);
+    connect_and_auth(ADDR1, 100);
+    fk.nframes = 0;
+    ble_node_tick(&node, 200);
+    v11_ack_all(200);
+    CHECK(node.ota.nv.state == SLP_OTA_ROLLED_BACK);
+}
+
+/* Maintenance token login, relayed commands, phone OTA data (11.5). */
+static size_t maint_auth(const uint8_t pub[9], bool wrong, uint8_t out[SLB_PH_OPEN_LEN])
+{
+    uint8_t raw[16], proof[8], np[8];
+    slp_key_handle_t kh;
+    CHECK_EQ(slb_phone_key(K_APP, LOCK_EUI, pub, raw), SLP_OK);
+    CHECK_EQ(slp_key_session_import(raw, &kh), SLP_OK);
+    for (int i = 0; i < 8; i++) np[i] = (uint8_t)(0xB0 + i);
+    CHECK_EQ(slb_phone_maint_proof(kh, LOCK_EUI, pub, ph_rx + 10, np, proof), SLP_OK);
+    slp_key_session_destroy(kh);
+    if (wrong) proof[0] ^= 1;
+    out[0] = SLB_PH_MAINT_AUTH;
+    memcpy(out + 1, pub, 9);
+    memcpy(out + 10, np, 8);
+    memcpy(out + 18, proof, 8);
+    return SLB_PH_OPEN_LEN;
+}
+
+static void test_v11_maint_relay(void)
+{
+    static const uint8_t v[4] = { 1, 2, 0, 7 };
+    cur_ops = &ops_phone;
+    v11_boot(true, v, false); /* install mode: clock not set, any central */
+    hal_host.unix_time = 0;
+    ph_drops = 0;
+    uint8_t pub[9], a[SLB_PH_OPEN_LEN];
+
+    /* install mode: a phone that subscribed PHONE_TX first is moved over */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 100), BLE_CONN_GATEWAY);
+    CHECK(ble_node_install_pending(&node));
+    ble_node_install_to_phone(&node, 110);
+    CHECK_EQ(node.phone, BLE_PH_CHALLENGED);
+    CHECK_EQ(node.link.state, BLE_LS_UNBOUND);
+    CHECK_EQ(ph_rx[0], SLB_PH_CHALLENGE);
+
+    /* an ordinary token cannot log in */
+    make_pub(pub, 90001, 1000, 0);
+    maint_auth(pub, false, a);
+    ble_node_on_phone_rx(&node, a, sizeof(a), 200);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_DENIED);
+    ble_node_on_phone_disconnect(&node, 300);
+
+    /* maintenance token (VALID_TO not checked: the clock is not set yet) */
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 400), BLE_CONN_GATEWAY);
+    ble_node_install_to_phone(&node, 410);
+    make_pub(pub, 90001, 1000, SLB_TOKEN_F_MAINT);
+    maint_auth(pub, false, a);
+    ble_node_on_phone_rx(&node, a, sizeof(a), 500);
+    CHECK_EQ(ph_rx[0], SLB_PH_RESULT);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+    CHECK_EQ(node.phone, BLE_PH_MAINT);
+    CHECK_EQ(node.maint_logins, 1u);
+
+    /* relay: TIME_SYNC, then STATUS answered with RELAY_UP */
+    uint8_t m[1 + SLP_MAX_FRAME_LEN];
+    slp_app_writer_t w;
+    slp_app_hdr_t h = { .cmd = SLP_CMD_TIME_SYNC, .msg_id = 3000, .expires_at = 0 };
+    slp_app_begin(&w, m + 1, SLP_MAX_FRAME_LEN, &h);
+    slp_app_put_u32(&w, SLP_TLV_UNIX_TIME, 1764576000u);
+    size_t sl;
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m + 1, w.len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    m[0] = SLB_PH_RELAY_DOWN;
+    ble_node_on_phone_rx(&node, m, sl + 1, 600);
+    CHECK_EQ(ph_rx[0], SLB_PH_RELAY_UP);
+    CHECK_EQ(hal_host.unix_time, 1764576000u);
+
+    h = (slp_app_hdr_t){ .cmd = SLP_CMD_STATUS, .msg_id = 3001, .expires_at = 1764576060u };
+    slp_app_begin(&w, m + 1, SLP_MAX_FRAME_LEN, &h);
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m + 1, w.len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    ble_node_on_phone_rx(&node, m, sl + 1, 700);
+    CHECK_EQ(ph_rx[0], SLB_PH_RELAY_UP);
+    uint8_t up[256];
+    memcpy(up, ph_rx + 1, ph_rx_len - 1);
+    uint32_t upseq;
+    size_t plain;
+    CHECK_EQ(slp_app_open_up(K_APP, LOCK_EUI, up, ph_rx_len - 1, &upseq, &plain), SLP_OK);
+    CHECK(upseq > 0x2000u); /* above the persisted counter bound */
+    CHECK_EQ(up[4], SLP_RSP_RESULT);
+    CHECK_EQ(slp_le32(up + 5), 3001u);
+    CHECK_EQ(v11_result(up + 4, plain), SLP_RESULT_OK);
+    const uint8_t *tv;
+    CHECK_EQ(v11_tlv(up + 4, plain, SLP_TLV_FW_VER, &tv), 4);
+    /* tampered relay: refused, nothing sent back */
+    ph_rx_len = 0;
+    m[5] ^= 1;
+    ble_node_on_phone_rx(&node, m, sl + 1, 800);
+    CHECK_EQ(ph_rx_len, 0u);
+
+    /* binding through the phone ends install mode */
+    h = (slp_app_hdr_t){ .cmd = SLP_CMD_CONFIG, .msg_id = 3002, .expires_at = 0 };
+    slp_app_begin(&w, m + 1, SLP_MAX_FRAME_LEN, &h);
+    uint8_t gw[15] = { 0 };
+    for (int i = 0; i < 8; i++) gw[i] = (uint8_t)(GW1_EUI >> (8 * i));
+    memcpy(gw + 8, ADDR1, 6);
+    gw[14] = SLB_ROLE_PRIMARY;
+    slp_app_put(&w, SLP_TLV_CFG_BLE_GW, gw, 15);
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m + 1, w.len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    ble_node_on_phone_rx(&node, m, sl + 1, 900);
+    CHECK_EQ(ph_rx[0], SLB_PH_RELAY_UP);
+    CHECK_EQ(fk.nbound, 1);
+    CHECK(!app.install_mode);
+    CHECK_EQ(node.phone, BLE_PH_MAINT); /* session goes on */
+
+    /* 60 s without a message: dropped */
+    ph_drops = 0;
+    ble_node_tick(&node, 900 + SLB_MAINT_IDLE_MS - 1);
+    CHECK_EQ(ph_drops, 0);
+    ble_node_tick(&node, 900 + SLB_MAINT_IDLE_MS);
+    CHECK_EQ(ph_drops, 1);
+    ble_node_on_phone_disconnect(&node, 900 + SLB_MAINT_IDLE_MS);
+
+    /* bound now: the setup key opens the window; a maintenance token does not unlock */
+    uint32_t t = 100000;
+    ble_node_maint_window(&node, t);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, t + 10), BLE_CONN_PHONE);
+    uint8_t open[SLB_PH_OPEN_LEN], np[8];
+    make_pub(pub, 90001, 1764576000u + 3600, SLB_TOKEN_F_MAINT);
+    phone_open(pub, ph_rx, false, open, np);
+    ble_node_on_phone_rx(&node, open, sizeof(open), t + 20);
+    CHECK(ph_rx[1] != SLP_RESULT_OK);
+    CHECK_EQ(app.core.state, LOCK_ST_LOCKED);
+    ble_node_on_phone_disconnect(&node, t + 30);
+
+    /* five wrong logins: maintenance refused for 3 min, even with the right proof */
+    for (int i = 0; i < (int)SLB_MAINT_FAIL_LIMIT; i++) {
+        CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, t + 100 + i), BLE_CONN_PHONE);
+        maint_auth(pub, true, a);
+        ble_node_on_phone_rx(&node, a, sizeof(a), t + 100 + i);
+        CHECK_EQ(ph_rx[1], SLP_RESULT_DENIED);
+        ble_node_on_phone_disconnect(&node, t + 100 + i);
+    }
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, t + 200), BLE_CONN_PHONE);
+    maint_auth(pub, false, a);
+    ble_node_on_phone_rx(&node, a, sizeof(a), t + 200);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_DENIED);
+    ble_node_on_phone_disconnect(&node, t + 210);
+    t += 200 + SLB_MAINT_BLOCK_MS;
+    ble_node_maint_window(&node, t);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, t), BLE_CONN_PHONE);
+    maint_auth(pub, false, a);
+    ble_node_on_phone_rx(&node, a, sizeof(a), t);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+
+    /* phone OTA data in the session: STALE without an OTA_BEGIN */
+    uint8_t d[8] = { SLB_PH_OTA_DATA, 7, 0, 0, 0, 0, 0, 0xAA };
+    ble_node_on_phone_rx(&node, d, sizeof(d), t + 10);
+    CHECK_EQ(ph_rx[0], SLB_PH_OTA_ACK);
+    CHECK_EQ(ph_rx[7], SLB_OTA_ACK_STALE);
+    cur_ops = &ops;
+}
+
 int main(void)
 {
     printf("ble tests\n");
@@ -806,5 +1497,12 @@ int main(void)
     RUN(test_node_phone_offline);
     RUN(test_phone_vector);
     RUN(test_adv_vector);
+    RUN(test_v11_vectors);
+    RUN(test_v11_queries);
+    RUN(test_v11_experience_mode);
+    RUN(test_v11_factory_reset);
+    RUN(test_v11_ota);
+    RUN(test_v11_ota_rollback_and_bad_hash);
+    RUN(test_v11_maint_relay);
     UNIT_DONE();
 }

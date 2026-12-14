@@ -27,6 +27,7 @@ target_sources(app PRIVATE
   ${LOCK}/credential/credential.c
   ${LOCK}/credential/offline_pwd.c
   ${LOCK}/app/lock_app.c
+  ${LOCK}/app/lock_ota.c
   ${LOCK}/app/lock_main_ble.c
   ${LOCK}/mac/lock_mac.c
   ${LOCK}/ble/ble_link.c
@@ -35,6 +36,7 @@ target_sources(app PRIVATE
   ${LOCK}/drivers/fm17550.c
   ${SLP}/src/app.c
   ${SLP}/src/ble.c
+  ${SLP}/src/sha256.c
   ${SLP}/src/frame.c
   ${SLP}/src/secure.c
   ${SLP}/src/security.c

@@ -7,7 +7,7 @@
 hal_host_state_t hal_host;
 
 #define NVM_SLOTS 16
-#define NVM_MAX   64
+#define NVM_MAX   128
 static struct {
     uint16_t key;
     size_t   len;

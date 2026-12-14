@@ -12,7 +12,7 @@ COPY . .
 RUN mkdir -p /out && F=firmware/lock && gcc -std=c99 -O2 -Wall -o /out/locksim \
       -Icommon/slp/include -I$F/hal -I$F/core -I$F/credential -I$F/app -I$F/mac -I$F/port/sim \
       common/slp/src/*.c common/slp/port/host/crypto_host.c \
-      $F/core/lock_core.c $F/credential/credential.c $F/app/lock_app.c $F/mac/lock_mac.c \
+      $F/core/lock_core.c $F/credential/credential.c $F/credential/offline_pwd.c $F/app/lock_app.c $F/mac/lock_mac.c \
       $F/port/sim/locksim.c $F/port/sim/hal_sim.c $F/port/sim/sim_net.c \
  && cd gateway && CGO_ENABLED=0 go build -o /out/gateway ./cmd/gateway \
  && cd ../platform && CGO_ENABLED=0 go build -o /out/platform ./cmd/platform && CGO_ENABLED=0 go build -o /out/demo ./cmd/demo

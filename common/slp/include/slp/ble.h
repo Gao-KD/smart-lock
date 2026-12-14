@@ -135,6 +135,10 @@ int slb_phone_key(slp_key_handle_t k_app, uint64_t eui, const uint8_t pub[SLB_PH
 int slb_phone_proof(slp_key_handle_t k_ph, uint64_t eui, const uint8_t pub[SLB_PH_PUB_LEN],
                     const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
                     uint8_t out[8]);
+/* MAINT_AUTH proof (label "BKM", docs/ble/lock-protocol.md 11.3). */
+int slb_phone_maint_proof(slp_key_handle_t k_ph, uint64_t eui, const uint8_t pub[SLB_PH_PUB_LEN],
+                          const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
+                          uint8_t out[8]);
 int slb_phone_result_mac(slp_key_handle_t k_ph, uint64_t eui, uint8_t result,
                          const uint8_t nonce_l[SLB_PH_NONCE_LEN], const uint8_t nonce_p[SLB_PH_NONCE_LEN],
                          uint8_t out[8]);
@@ -162,6 +166,11 @@ int slb_phone_result_mac(slp_key_handle_t k_ph, uint64_t eui, uint8_t result,
 #define SLB_PHONE_ADV_MS       200u     /* advertising interval in that window */
 #define SLB_PHONE_TIMEOUT_MS   10000u   /* phone connected without a valid OPEN */
 #define SLB_PHONE_LINGER_MS    1000u    /* after the RESULT, before the lock drops the phone */
+#define SLB_MAINT_WINDOW_MS    180000u  /* setup key: phone-connectable for the installer app */
+#define SLB_MAINT_IDLE_MS      60000u   /* maintenance session: no message this long ends it */
+#define SLB_MAINT_MAX_MS       1800000u /* maintenance session: at most this long */
+#define SLB_MAINT_FAIL_LIMIT   5u       /* failed logins in a row ... */
+#define SLB_MAINT_BLOCK_MS     180000u  /* ... refuse maintenance logins this long */
 
 /* ---- install mode (docs/manufacturing.md) ----
  * A lock with no gateway bound advertises with SLB_ADV_F_UNBOUND and no

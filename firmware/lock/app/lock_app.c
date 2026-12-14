@@ -3,18 +3,78 @@
 #include <string.h>
 
 #include "hal.h"
+#include "lock_nvm.h"
+
+#define SYS_MAGIC 0x53595331u /* "SYS1" */
+#define CFG_MAGIC 0x43464731u /* "CFG1" */
+
+typedef struct {
+    uint32_t   magic;
+    lock_cfg_t cfg;
+} cfg_nv_t;
+
+static const lock_cfg_t cfg_defaults = { .autolock_s = 5, .volume = 2, .remote_allowed = 1, .wrong_limit = 5,
+                                         .lockout_s = 180, .heartbeat_s = 1800, .door_alarm_s = 120,
+                                         .tz_offset_min = 480 };
 
 void lock_app_init(lock_app_t *a)
 {
     memset(a, 0, sizeof(*a));
-    a->cfg = (lock_cfg_t){ .autolock_s = 5, .volume = 2, .remote_allowed = 1, .wrong_limit = 5,
-                           .lockout_s = 180, .heartbeat_s = 1800, .door_alarm_s = 120,
-                           .tz_offset_min = 480 };
+    a->cfg = cfg_defaults;
     lock_core_init(&a->core, a->cfg.autolock_s);
     cred_init(&a->creds);
     ofp_init(&a->ofp);
     slp_msgid_cache_reset(&a->dedup);
     a->batt_level = SLP_BATT_OK;
+    a->sys.magic = SYS_MAGIC;
+}
+
+void lock_app_save_sys(lock_app_t *a)
+{
+    a->sys.magic = SYS_MAGIC;
+    (void)hal_nvm_write(LOCK_NVM_SYS, &a->sys, sizeof(a->sys));
+}
+
+static void save_cfg(lock_app_t *a)
+{
+    cfg_nv_t nv = { .magic = CFG_MAGIC, .cfg = a->cfg };
+    (void)hal_nvm_write(LOCK_NVM_CFG, &nv, sizeof(nv));
+}
+
+void lock_app_load(lock_app_t *a)
+{
+    cfg_nv_t nv;
+    if (hal_nvm_read(LOCK_NVM_CFG, &nv, sizeof(nv)) == (int)sizeof(nv) && nv.magic == CFG_MAGIC) {
+        a->cfg = nv.cfg;
+        a->core.default_open_s = a->cfg.autolock_s;
+    }
+    lock_sys_nv_t sys;
+    if (hal_nvm_read(LOCK_NVM_SYS, &sys, sizeof(sys)) == (int)sizeof(sys) && sys.magic == SYS_MAGIC) {
+        a->sys = sys;
+        /* records numbered before the reboot stay below the stored bound */
+        if (a->log_seq < sys.log_seq_bound) {
+            a->log_seq = sys.log_seq_bound;
+        }
+    }
+}
+
+void lock_app_erase(lock_app_t *a, uint8_t scope)
+{
+    if (scope & SLP_RESET_CREDS) {
+        cred_clear(&a->creds);
+        ofp_init(&a->ofp);
+    }
+    if (scope & SLP_RESET_CONFIG) {
+        a->cfg = cfg_defaults;
+        a->core.default_open_s = a->cfg.autolock_s;
+        cfg_nv_t nv = { .magic = 0 };
+        (void)hal_nvm_write(LOCK_NVM_CFG, &nv, sizeof(nv));
+    }
+    if (scope & SLP_RESET_LOGS) {
+        memset(a->log, 0, sizeof(a->log));
+        a->evq_head = 0;
+        a->evq_count = 0;
+    }
 }
 
 /* ---- records and the uplink queue ---- */
@@ -39,6 +99,10 @@ static void record(lock_app_t *a, lock_event_t *e)
 {
     e->at_unix = hal_unix_time();
     e->log_seq = ++a->log_seq;
+    if (a->log_seq >= a->sys.log_seq_bound) {
+        a->sys.log_seq_bound = a->log_seq + LOCK_LOG_SEQ_BLOCK;
+        lock_app_save_sys(a);
+    }
     a->log[e->log_seq % LOCK_LOG_SIZE] = *e;
     evq_push_copy(a, e);
 }
@@ -79,6 +143,7 @@ uint8_t lock_app_flags(const lock_app_t *a)
     if (a->door_open) f |= SLP_LF_DOOR_OPEN;
     if (a->core.double_locked) f |= SLP_LF_DOUBLE_LOCK;
     if (a->locked_out_until_ms) f |= SLP_LF_LOCKED_OUT;
+    if (hal_unix_time() == 0) f |= SLP_LF_UNSYNCED;
     return f;
 }
 
@@ -187,8 +252,16 @@ static slp_result_t apply_config(lock_app_t *a, const slp_app_reader_t *r)
     if (find_u16(r, SLP_TLV_CFG_DOOR_ALARM_S, &v16)) {
         c.door_alarm_s = v16;
     }
-    a->cfg = c;
-    a->core.default_open_s = c.autolock_s;
+    if (find_u16(r, SLP_TLV_CFG_TZ_OFFSET, &v16)) {
+        int16_t tz = (int16_t)v16;
+        if (tz < -720 || tz > 840) return SLP_RESULT_BAD_PARAM;
+        c.tz_offset_min = tz;
+    }
+    if (memcmp(&c, &a->cfg, sizeof(c)) != 0) {
+        a->cfg = c;
+        a->core.default_open_s = c.autolock_s;
+        save_cfg(a);
+    }
     return SLP_RESULT_OK;
 }
 
@@ -227,6 +300,43 @@ static slp_result_t remote_unlock(lock_app_t *a, const slp_app_reader_t *r)
         raise_alarm(a, SLP_ALARM_HW_FAULT, 0, 0);
     }
     return res;
+}
+
+/* CRED_QUERY (15.4): the credential found, for the reply. Commands are
+ * handled one at a time, so a file-scope pointer is enough. */
+static const cred_t *queried;
+
+static uint16_t count_user(const lock_app_t *a, uint32_t user)
+{
+    uint16_t n = 0;
+    for (uint16_t i = 0; i < a->creds.count; i++) {
+        if (a->creds.items[i].user_id == user) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static slp_result_t cred_query(lock_app_t *a, const slp_app_reader_t *r, uint16_t *count_out)
+{
+    uint32_t user;
+    const uint8_t *v;
+    uint8_t l;
+    queried = NULL;
+    if (find_u32(r, SLP_TLV_USER_ID, &user)) {
+        *count_out = count_user(a, user);
+        return SLP_RESULT_OK;
+    }
+    if (slp_app_find(r, SLP_TLV_CRED_TYPE, &v, &l) == 1) {
+        cred_t c;
+        slp_result_t res = parse_cred(r, &c);
+        if (res != SLP_RESULT_OK) {
+            return res;
+        }
+        queried = cred_find(&a->creds, c.type, c.id, c.id_len);
+        return queried ? SLP_RESULT_OK : SLP_RESULT_DENIED;
+    }
+    return SLP_RESULT_OK; /* CRED_COUNT in the reply */
 }
 
 static slp_result_t execute(lock_app_t *a, const slp_app_hdr_t *h, const slp_app_reader_t *r,
@@ -288,10 +398,17 @@ static slp_result_t execute(lock_app_t *a, const slp_app_hdr_t *h, const slp_app
         hal_set_unix_time(user);
         return SLP_RESULT_OK;
     case SLP_CMD_STATUS:
+    case SLP_CMD_CONFIG_GET:
         return SLP_RESULT_OK;
-    default:
-        /* OTA_CHUNK: TODO */
+    case SLP_CMD_CRED_QUERY:
+        return cred_query(a, r, count_out);
+    default: {
+        uint8_t res8;
+        if (a->ext && a->ext->exec && a->ext->exec(a->ext->ctx, h, r, &res8)) {
+            return (slp_result_t)res8;
+        }
         return SLP_RESULT_UNKNOWN;
+    }
     }
 }
 
@@ -327,6 +444,7 @@ size_t lock_app_handle_command(lock_app_t *a, const uint8_t *req, size_t req_len
     if (count != 0xFFFF) {
         rc = slp_app_put_u16(&w, SLP_TLV_COUNT, count);
     }
+    bool fresh = res != SLP_RESULT_EXPIRED && res != SLP_RESULT_DUPLICATE;
     if (rc == SLP_OK && (h.cmd == SLP_CMD_STATUS || h.cmd == SLP_CMD_CONFIG)) {
         rc = slp_app_put_u16(&w, SLP_TLV_BATTERY_MV, hal_battery_mv());
         if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_LOCK_STATE, (uint8_t)a->core.state);
@@ -336,10 +454,34 @@ size_t lock_app_handle_command(lock_app_t *a, const uint8_t *req, size_t req_len
         if (rc == SLP_OK) rc = slp_app_put_u32(&w, SLP_TLV_LOG_SEQ, a->log_seq);
         if (rc == SLP_OK) rc = slp_app_put_u16(&w, SLP_TLV_CFG_AUTOLOCK_S, a->cfg.autolock_s);
         if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_CFG_REMOTE, a->cfg.remote_allowed);
+        if (rc == SLP_OK) rc = slp_app_put(&w, SLP_TLV_FW_VER, a->fw_ver, 4);
+    }
+    if (rc == SLP_OK && h.cmd == SLP_CMD_CONFIG_GET && fresh) {
+        rc = slp_app_put_u16(&w, SLP_TLV_CFG_AUTOLOCK_S, a->cfg.autolock_s);
+        if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_CFG_VOLUME, a->cfg.volume);
+        if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_CFG_REMOTE, a->cfg.remote_allowed);
+        if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_CFG_WRONG_LIMIT, a->cfg.wrong_limit);
+        if (rc == SLP_OK) rc = slp_app_put_u16(&w, SLP_TLV_CFG_LOCKOUT_S, a->cfg.lockout_s);
+        if (rc == SLP_OK) rc = slp_app_put_u16(&w, SLP_TLV_CFG_HEARTBEAT_S, a->cfg.heartbeat_s);
+        if (rc == SLP_OK) rc = slp_app_put_u16(&w, SLP_TLV_CFG_DOOR_ALARM_S, a->cfg.door_alarm_s);
+        if (rc == SLP_OK) rc = slp_app_put_u16(&w, SLP_TLV_CFG_TZ_OFFSET, (uint16_t)a->cfg.tz_offset_min);
+    }
+    if (rc == SLP_OK && h.cmd == SLP_CMD_CRED_QUERY && fresh && count == 0xFFFF) {
+        if (queried) {
+            if (queried->user_id) rc = slp_app_put_u32(&w, SLP_TLV_USER_ID, queried->user_id);
+            if (rc == SLP_OK) rc = slp_app_put_u32(&w, SLP_TLV_VALID_TO, queried->valid_to);
+            if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_CRED_FLAGS, queried->flags);
+        } else if (res == SLP_RESULT_OK) {
+            rc = slp_app_put_u16(&w, SLP_TLV_CRED_COUNT, a->creds.count);
+        }
+        queried = NULL;
     }
     if (rc == SLP_OK && (h.cmd == SLP_CMD_USER_DEL || h.cmd == SLP_CMD_CRED_ADD ||
                          h.cmd == SLP_CMD_CRED_DEL || h.cmd == SLP_CMD_CRED_CLEAR)) {
         rc = slp_app_put_u16(&w, SLP_TLV_CRED_COUNT, a->creds.count);
+    }
+    if (rc == SLP_OK && fresh && a->ext && a->ext->reply) {
+        rc = a->ext->reply(a->ext->ctx, &h, (uint8_t)res, &w);
     }
     return rc == SLP_OK ? w.len : 0;
 }
@@ -454,10 +596,26 @@ slp_result_t lock_app_access(lock_app_t *a, uint8_t cred_type, const uint8_t *id
         return SLP_RESULT_LOCKED_OUT;
     }
     cred_t *c = cred_find(&a->creds, cred_type, id, id_len);
+    if (c == NULL && a->install_mode && !a->core.double_locked) {
+        /* experience mode: any card (fingerprint, face) opens until bound */
+        return grant(a, cred_type, source_of(cred_type), id, id_len, 0, 0);
+    }
     if (c == NULL) {
         return refuse(a, cred_type, id, id_len, 0, SLP_RESULT_DENIED);
     }
     return use_credential(a, c, id, id_len);
+}
+
+/* Experience code typed (decoy digits allowed, like stored passwords). */
+static bool trial_pin(const uint8_t *digits, uint8_t len)
+{
+    const size_t n = sizeof(LOCK_TRIAL_PIN) - 1;
+    for (size_t i = 0; i + n <= len; i++) {
+        if (memcmp(digits + i, LOCK_TRIAL_PIN, n) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 slp_result_t lock_app_keypad(lock_app_t *a, const uint8_t *digits, uint8_t len)
@@ -470,6 +628,12 @@ slp_result_t lock_app_keypad(lock_app_t *a, const uint8_t *digits, uint8_t len)
     cred_t *c = cred_find_password(&a->creds, digits, len);
     if (c != NULL) {
         return use_credential(a, c, NULL, 0);
+    }
+    if (a->install_mode && trial_pin(digits, len)) {
+        if (a->core.double_locked) {
+            return refuse(a, SLP_CRED_PASSWORD, NULL, 0, 0, SLP_RESULT_DOUBLE_LOCKED);
+        }
+        return grant(a, SLP_CRED_PASSWORD, LOCK_SRC_PASSWORD, NULL, 0, 0, 0); /* digits never recorded */
     }
     uint8_t tag[2] = { digits[0], len > 1 ? digits[1] : 0 }; /* kind + index of an offline code */
     switch (ofp_verify(&a->ofp, digits, len, hal_unix_time())) {
@@ -507,7 +671,11 @@ slp_result_t lock_app_ble_open(lock_app_t *a, uint32_t user, uint32_t valid_to, 
     if (!proof_ok) {
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, 0, SLP_RESULT_DENIED);
     }
-    if (hal_unix_time() > valid_to) {
+    if ((flags & SLB_TOKEN_F_MAINT) && !(flags & SLP_CRED_F_ADMIN)) {
+        /* maintenance tokens log in and relay; they do not open the door */
+        return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, user, SLP_RESULT_DENIED);
+    }
+    if (hal_unix_time() != 0 && hal_unix_time() > valid_to) {
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, user, SLP_RESULT_EXPIRED);
     }
     if (a->core.double_locked) {
@@ -545,6 +713,25 @@ void lock_app_double_lock(lock_app_t *a, bool on)
     }
     a->core.double_locked = on;
     record_door(a);
+}
+
+void lock_app_ota_event(lock_app_t *a, uint32_t ota_id, uint8_t state, uint8_t reason, const uint8_t fw_ver[4])
+{
+    lock_event_t e = { .type = SLP_EVT_OTA, .ota_id = ota_id, .ota_state = state, .ota_reason = reason };
+    memcpy(e.fw_ver, fw_ver, 4);
+    e.at_unix = hal_unix_time();
+    evq_push_copy(a, &e); /* status, not a record: no LOG_SEQ */
+}
+
+void lock_app_maint_login(lock_app_t *a, uint32_t user_id)
+{
+    record_access(a, SLP_CRED_BLE_TOKEN, LOCK_SRC_ADMIN, NULL, 0, user_id, SLP_RESULT_OK);
+}
+
+void lock_app_reset_attempt(lock_app_t *a)
+{
+    hal_indicate(HAL_IND_ALARM);
+    raise_alarm(a, SLP_ALARM_RESET_ATTEMPT, 0, 0);
 }
 
 void lock_app_rf_jam(lock_app_t *a)
@@ -637,6 +824,15 @@ size_t lock_app_pop_event(lock_app_t *a, uint8_t *buf, size_t cap)
     slp_app_writer_t w;
     slp_app_hdr_t h = { .cmd = e->type, .msg_id = ++a->evt_seq, .expires_at = 0 };
     int rc = slp_app_begin(&w, buf, cap, &h);
+    if (e->type == SLP_EVT_OTA) {
+        if (rc == SLP_OK) rc = slp_app_put_u32(&w, SLP_TLV_OTA_ID, e->ota_id);
+        if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_OTA_STATE, e->ota_state);
+        if (rc == SLP_OK) rc = slp_app_put(&w, SLP_TLV_FW_VER, e->fw_ver, 4);
+        if (rc == SLP_OK && e->ota_reason) rc = slp_app_put_u8(&w, SLP_TLV_OTA_REASON, e->ota_reason);
+        a->evq_head = (uint8_t)((a->evq_head + 1) % LOCK_EVT_QUEUE);
+        a->evq_count--;
+        return rc == SLP_OK ? w.len : 0;
+    }
     if (rc == SLP_OK) rc = slp_app_put_u32(&w, SLP_TLV_UNIX_TIME, e->at_unix);
     if (rc == SLP_OK) rc = slp_app_put_u32(&w, SLP_TLV_LOG_SEQ, e->log_seq);
     if (rc == SLP_OK && e->replayed) rc = slp_app_put_u8(&w, SLP_TLV_REPLAYED, 1);
@@ -685,6 +881,10 @@ size_t lock_app_heartbeat(lock_app_t *a, uint8_t *buf, size_t cap, slp_hb_reason
     if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_FLAGS, lock_app_flags(a));
     if (rc == SLP_OK) rc = slp_app_put_u32(&w, SLP_TLV_LOG_SEQ, a->log_seq);
     if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_HB_REASON, (uint8_t)reason);
+    if (rc == SLP_OK && reason == SLP_HB_BOOT) {
+        rc = slp_app_put(&w, SLP_TLV_FW_VER, a->fw_ver, 4);
+        if (rc == SLP_OK) rc = slp_app_put_u8(&w, SLP_TLV_RESET_CAUSE, a->reset_cause);
+    }
     return rc == SLP_OK ? w.len : 0;
 }
 

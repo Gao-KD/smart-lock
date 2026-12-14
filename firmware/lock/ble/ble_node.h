@@ -21,6 +21,7 @@
 #include "ble_link.h"
 #include "lock_app.h"
 #include "lock_mac.h"
+#include "lock_ota.h"
 #include "slp/crypto_port.h"
 #include "slp/security.h"
 
@@ -32,7 +33,26 @@ extern "C" {
  * connection (only that one: the gateway link, if any, stays). */
 typedef enum { BLE_CONN_REJECT = 0, BLE_CONN_GATEWAY, BLE_CONN_PHONE } ble_conn_kind_t;
 
-typedef enum { BLE_PH_NONE = 0, BLE_PH_CHALLENGED, BLE_PH_DONE } ble_phone_state_t;
+typedef enum { BLE_PH_NONE = 0, BLE_PH_CHALLENGED, BLE_PH_DONE, BLE_PH_MAINT } ble_phone_state_t;
+
+/* What the port tells the node about the device (protocol v1.1: DEV_INFO,
+ * FACTORY_RESET, OTA). Optional: without it the node answers those with
+ * defaults and has no OTA. */
+typedef struct {
+    uint8_t     fw_ver[4];   /* major, minor, patch, build */
+    uint8_t     hw_ver;
+    const char *model;       /* ASCII, at most 10 characters fit in DEV_INFO */
+    uint8_t     reset_cause; /* RESET_CAUSE of this boot (slp/ops.h, 20.2) */
+    /* Software reset (factory reset done). NULL: the node carries on. */
+    void (*reboot)(void *ctx);
+    /* Factory reset of what only the port stores (credentials in flash, ...).
+     * The binding goes through ble_node_ops_t.persist_binding(NULL, 0). */
+    void (*factory_erase)(void *ctx, uint8_t scope);
+    const lock_ota_ops_t *ota; /* NULL: no firmware update */
+} ble_node_sys_t;
+
+/* Waiting before a restart (factory reset, OTA apply). */
+typedef enum { BLE_PEND_NONE = 0, BLE_PEND_RESET, BLE_PEND_OTA } ble_pend_t;
 
 typedef struct {
     /* One SLP frame to the connected gateway (GATT notification on TX). */
@@ -85,9 +105,24 @@ typedef struct {
     uint32_t              phone_deadline; /* drop the phone at */
     uint32_t              phone_until;    /* phone-connectable until (keypad touch + 30 s) */
     bool                  adv_phone;      /* advertisement on air includes SLB_ADV_F_PHONE */
+    /* v1.1: device, maintenance channel, factory reset, OTA */
+    const ble_node_sys_t *sys;
+    void                 *sys_ctx;
+    lock_app_ext_t        ext;
+    lock_ota_t            ota;
+    bool                  ota_fast;       /* peripheral latency 0 while image data flows */
+    bool                  cmd_from_phone; /* command being executed came by RELAY_DOWN */
+    uint32_t              maint_idle_at, maint_end_at;
+    uint8_t               maint_fails;
+    uint32_t              maint_block_until;
+    uint8_t               pend;           /* ble_pend_t */
+    uint8_t               pend_scope;
+    uint32_t              pend_at;        /* go at the latest */
+    uint32_t              pend_min;       /* not before (phone: RELAY_UP on its way) */
     /* statistics */
     uint32_t              rx_frames, mic_fail, replays, cmds, acks_sent, uplinks;
     uint32_t              phone_opens, phone_denied, phone_timeouts;
+    uint32_t              maint_logins, maint_denied, relays;
 } ble_node_t;
 
 void ble_node_init(ble_node_t *n, const ble_node_ops_t *ops, void *ctx, uint64_t eui, lock_app_t *app,
@@ -96,6 +131,12 @@ void ble_node_init(ble_node_t *n, const ble_node_ops_t *ops, void *ctx, uint64_t
 /* Group keys of the gateway at binding index idx (K_grp link + app). */
 void ble_node_set_group_keys(ble_node_t *n, uint8_t idx, slp_key_handle_t k_grp_link,
                              slp_key_handle_t k_grp_app);
+
+/* Device information, factory reset and OTA (protocol v1.1). Call after
+ * ble_node_init and before the binding is restored: finishes a factory
+ * reset that a power cut interrupted, restores configuration and LOG_SEQ,
+ * and works out how the last firmware update ended. */
+void ble_node_set_sys(ble_node_t *n, const ble_node_sys_t *sys, void *ctx, uint32_t now);
 
 /* Binding from the factory / installer, or restored from NVM at boot.
  * count 0: not bound yet, install mode (docs/manufacturing.md). */
@@ -111,6 +152,16 @@ void ble_node_on_rx(ble_node_t *n, const uint8_t *frame, size_t len, uint32_t no
  * in: advertise phone-connectable for SLB_PHONE_WINDOW_MS, also while the
  * gateway link is up. */
 void ble_node_phone_wake(ble_node_t *n, uint32_t now);
+/* Setup key: phone-connectable for SLB_MAINT_WINDOW_MS (installer app). */
+void ble_node_maint_window(ble_node_t *n, uint32_t now);
+/* Install mode: the central that connected wrote the PHONE_TX CCCD first,
+ * so it is a phone, not a gateway (docs/ble/lock-protocol.md 11.2). The
+ * port moves the connection to its phone slot, then calls this. */
+void ble_node_install_to_phone(ble_node_t *n, uint32_t now);
+static inline bool ble_node_install_pending(const ble_node_t *n)
+{
+    return n->link.install && n->link.state == BLE_LS_CONNECTED && n->link.gw[0].eui == 0;
+}
 void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *data, size_t len, uint32_t now);
 void ble_node_on_phone_disconnect(ble_node_t *n, uint32_t now);
 

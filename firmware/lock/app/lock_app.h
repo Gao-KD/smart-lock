@@ -15,6 +15,8 @@
 #include "credential.h"
 #include "lock_core.h"
 #include "offline_pwd.h"
+#include "slp/app.h"
+#include "slp/ops.h"
 #include "slp/security.h"
 
 #ifdef __cplusplus
@@ -36,6 +38,33 @@ extern "C" {
 
 /* BLE offline token: USER_ID(4) VALID_TO(4) FLAGS(1) MAC(8). */
 #define LOCK_BLE_TOKEN_LEN 17u
+
+/* Install mode (not bound yet): the experience code that opens the door
+ * (docs/ble/lock-protocol.md 4.2). */
+#define LOCK_TRIAL_PIN "123456"
+
+/* LOG_SEQ is persisted in blocks so a reboot never reuses one. */
+#define LOCK_LOG_SEQ_BLOCK 64u
+
+/* Persisted lock state that survives a factory reset (LOCK_NVM_SYS). */
+typedef struct {
+    uint32_t magic;
+    uint32_t auth_no;       /* highest FACTORY_RESET AUTH_NO accepted */
+    uint32_t log_seq_bound; /* LOG_SEQ never restarts below this */
+    uint8_t  reset_pending; /* RESET_SCOPE of a reset that has to be finished */
+    uint8_t  pad[3];
+} lock_sys_nv_t;
+
+typedef struct lock_app lock_app_t;
+
+/* Commands lock_app hands to the layer above (BLE node: DEV_INFO, OTA,
+ * FACTORY_RESET). exec returns true if it knows the command and sets *res;
+ * reply appends the TLVs after RESULT. */
+typedef struct {
+    bool (*exec)(void *ctx, const slp_app_hdr_t *h, const slp_app_reader_t *r, uint8_t *res);
+    int (*reply)(void *ctx, const slp_app_hdr_t *h, uint8_t res, slp_app_writer_t *w);
+    void *ctx;
+} lock_app_ext_t;
 
 typedef struct {
     uint16_t autolock_s;    /* open time before auto relock */
@@ -65,9 +94,13 @@ typedef struct {
     uint32_t user_id;
     uint32_t at_unix;
     uint32_t log_seq;
+    /* SLP_EVT_OTA (not a record: no LOG_SEQ) */
+    uint32_t ota_id;
+    uint8_t  ota_state, ota_reason;
+    uint8_t  fw_ver[4];
 } lock_event_t;
 
-typedef struct {
+struct lock_app {
     lock_core_t       core;
     lock_cfg_t        cfg;
     cred_store_t      creds;
@@ -93,9 +126,28 @@ typedef struct {
     uint16_t          req_id;
     uint32_t          req_until_ms;        /* 0 = none pending */
     uint32_t          clock_fixes;         /* beacon time corrections */
-} lock_app_t;
+    /* v1.1 */
+    bool              install_mode;        /* not bound: experience mode (4.2) */
+    lock_sys_nv_t     sys;
+    uint8_t           fw_ver[4];           /* FW_VER of this firmware */
+    uint8_t           reset_cause;         /* RESET_CAUSE of the last boot */
+    const lock_app_ext_t *ext;
+};
 
 void lock_app_init(lock_app_t *a);
+/* Restores the persisted configuration and LOG_SEQ / AUTH_NO (hal_nvm). */
+void lock_app_load(lock_app_t *a);
+void lock_app_save_sys(lock_app_t *a);
+/* Factory reset scope (SLP_RESET_*) on what lock_app holds: credentials,
+ * configuration (back to defaults, stored copy deleted), record log and
+ * event queue. LOG_SEQ and AUTH_NO stay. */
+void lock_app_erase(lock_app_t *a, uint8_t scope);
+/* Queues an EVT_OTA (not a record). */
+void lock_app_ota_event(lock_app_t *a, uint32_t ota_id, uint8_t state, uint8_t reason, const uint8_t fw_ver[4]);
+/* Records a maintenance login (SOURCE admin/maintenance, no opening). */
+void lock_app_maint_login(lock_app_t *a, uint32_t user_id);
+/* Bound lock: the setup key was held 10 s. Alarm 8, no reset. */
+void lock_app_reset_attempt(lock_app_t *a);
 
 /* Executes one plaintext app message (after the end-to-end MIC check) and
  * writes the SLP_RSP_RESULT message into rsp. Returns the response length,
