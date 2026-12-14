@@ -302,6 +302,10 @@ int32_t sendto(uint8_t sn, uint8_t *buf, uint16_t len, uint8_t *addr, uint16_t p
 int32_t recvfrom(uint8_t sn, uint8_t *buf, uint16_t len, uint8_t *addr, uint16_t *port);
 uint8_t getSn_SR(uint8_t sn);
 uint16_t getSn_TX_FSR(uint8_t sn); /* w5500.h */
+void wiz_recv_data(uint8_t sn, uint8_t *buf, uint16_t len);
+void setSn_CR(uint8_t sn, uint8_t cr);
+uint8_t getSn_CR(uint8_t sn);
+#define Sn_CR_RECV 0x40
 uint16_t getSn_RX_RSR(uint8_t sn);
 uint8_t getVERSIONR(void);
 void getSIPR(uint8_t *ip);

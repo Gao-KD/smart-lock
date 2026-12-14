@@ -407,9 +407,17 @@ int eth_tcp_recv(uint8_t *d, size_t cap)
     if (!present || !tcp_open) return 0;
     uint16_t avail = getSn_RX_RSR(SOCK_MQTT);
     if (!avail) return 0;
-    int32_t r = recv(SOCK_MQTT, d, (uint16_t)(avail < cap ? avail : cap));
-    if (r > 0) tcp_rx_bytes += (uint32_t)r;
-    return r > 0 ? (int)r : 0;
+    /* Read the socket buffer directly instead of ioLibrary's recv(): in
+     * recent ioLibrary_Driver master, recv() on a W5500 non-blocking socket
+     * returns SOCK_BUSY before it looks at the received size, so nothing is
+     * ever read (the broker's CONNACK sat in the W5500). */
+    uint16_t n = avail < cap ? avail : (uint16_t)cap;
+    wiz_recv_data(SOCK_MQTT, d, n);
+    setSn_CR(SOCK_MQTT, Sn_CR_RECV);
+    while (getSn_CR(SOCK_MQTT)) {
+    }
+    tcp_rx_bytes += n;
+    return (int)n;
 }
 
 /* ---------- SNTP ---------- */

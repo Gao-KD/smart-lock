@@ -280,10 +280,17 @@ void jw_str(jw_t *w, const char *k, const char *v)
 
 void jw_int(jw_t *w, const char *k, int64_t v)
 {
+    /* by hand: newlib-nano's printf (the MCU ports) has no %lld and prints "ld" */
     char b[24];
-    int n = snprintf(b, sizeof(b), "%lld", (long long)v);
+    size_t i = sizeof(b);
+    uint64_t u = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
+    do {
+        b[--i] = (char)('0' + u % 10u);
+        u /= 10u;
+    } while (u);
+    if (v < 0) b[--i] = '-';
     key(w, k);
-    put(w, b, (size_t)n);
+    put(w, b + i, sizeof(b) - i);
 }
 
 void jw_bool(jw_t *w, const char *k, bool v)
