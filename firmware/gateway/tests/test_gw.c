@@ -556,8 +556,13 @@ static void ota_block_json(char *out, size_t cap, uint64_t lock, uint32_t id, ui
 {
     char b64[GW_OTA_BLOCK * 2];
     b64_encode(d, n, b64, sizeof(b64));
-    snprintf(out, cap, "{\"lock_eui\":\"%016llx\",\"ota_id\":%u,\"offset\":%u,\"size\":%u,\"data\":\"%s\"}",
-             (unsigned long long)lock, id, off, size, b64);
+    /* header, then the base64 by hand: snprintf("%s", b64) trips -Wformat-truncation at -O2 */
+    int h = snprintf(out, cap, "{\"lock_eui\":\"%016llx\",\"ota_id\":%u,\"offset\":%u,\"size\":%u,\"data\":\"",
+                     (unsigned long long)lock, id, off, size);
+    size_t bl = strlen(b64);
+    CHECK(h > 0 && (size_t)h + bl + 3 <= cap);
+    memcpy(out + h, b64, bl);
+    memcpy(out + h + bl, "\"}", 3);
 }
 
 static void lock_ota_ack(gw_t *g, int idx, uint32_t id, uint32_t next, uint8_t st, uint32_t now)
