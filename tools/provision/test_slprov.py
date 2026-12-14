@@ -92,6 +92,25 @@ class Prov(unittest.TestCase):
         finally:
             d.close()
 
+    def test_lock_error_line(self):
+        # lock firmware answers "err <reason>" (lock-protocol.md 19.1)
+        d = FakeDevice("lock")
+        dev = slprov.Device(d.path)
+        try:
+            dev.drain()
+            with self.assertRaises(slprov.ProvError):
+                dev.set("bogus 1")
+            dev.set("eui 5a00000000010203")
+            self.assertEqual(d.ram["eui"], "5a00000000010203")
+        finally:
+            dev.close()
+            d.close()
+
+    def test_kcv_doc_vector(self):
+        # lock-protocol.md 19.3
+        self.assertEqual(slprov.kcv(b"0123456789abcdef"), "0b9b15")
+        self.assertEqual(slprov.kcv(b"fedcba9876543210"), "b62c2f")
+
     def test_kcv_vector(self):
         # FIPS-197 C.1: AES-128(000102..0f, 00112233..ff); KCV uses zero plaintext
         self.assertEqual(slprov.kcv(bytes(16)), "66e94b")

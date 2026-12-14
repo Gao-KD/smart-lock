@@ -11,6 +11,7 @@
  *   NVM       Zephyr settings on ZMS, synchronous (replaces FDS of the nRF52 port)
  */
 #include "hal_ncs.h"
+#include "lock_nvm.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -235,7 +236,8 @@ int hal_nvm_write(uint16_t key, const void *data, size_t len)
 
 void hal_nvm_erase_all(void)
 {
-    static const uint16_t keys[] = {NVM_IDENTITY, NVM_TXCTR, NVM_BINDING};
+    /* AUTH_NO and the LOG_SEQ bound (LOCK_NVM_SYS) stay: they only ever grow */
+    static const uint16_t keys[] = {NVM_IDENTITY, NVM_TXCTR, NVM_BINDING, LOCK_NVM_CFG, LOCK_NVM_OTA};
     char name[12];
     for (size_t i = 0; i < ARRAY_SIZE(keys); i++) {
         nvm_name(keys[i], name);

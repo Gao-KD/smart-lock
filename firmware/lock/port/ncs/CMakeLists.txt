@@ -23,6 +23,7 @@ target_sources(app PRIVATE
   src/hal_ncs.c
   src/console.c
   src/periph_ncs.c
+  src/ota_ncs.c
   ${LOCK}/core/lock_core.c
   ${LOCK}/credential/credential.c
   ${LOCK}/credential/offline_pwd.c

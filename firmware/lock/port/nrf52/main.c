@@ -61,6 +61,55 @@ static uint8_t card_btn_len = 4;
 static bool door_open, knob_on;
 static uint32_t next_wake;
 
+/* Protocol v1.1 device info (DEV_INFO, BOOT heartbeat). No update slot on
+ * this prototype: OTA_BEGIN answers UNKNOWN; OTA runs on the nRF54L15 DK. */
+#ifndef LOCK_FW_VER
+#define LOCK_FW_VER {1, 1, 0, 0}
+#endif
+static uint8_t reset_cause;
+static ble_node_sys_t sys = {.fw_ver = LOCK_FW_VER, .hw_ver = 1, .model = "SL-DK52"};
+
+static bool key_set(const uint8_t k[16])
+{
+    uint8_t o = 0;
+    for (int i = 0; i < 16; i++) o |= k[i];
+    return o != 0;
+}
+
+/* docs/ble/lock-protocol.md 19.3 */
+static void kcv_str(const uint8_t k[16], char out[7])
+{
+    static const uint8_t zero[16];
+    uint8_t c[16];
+    if (!key_set(k)) {
+        strcpy(out, "-");
+        return;
+    }
+    slp_aes128_encrypt(k, zero, c);
+    snprintf(out, 7, "%02x%02x%02x", c[0], c[1], c[2]);
+}
+
+/* RESET_CAUSE (20.2) from POWER.RESETREAS (then cleared) */
+static uint8_t read_reset_cause(void)
+{
+    uint32_t r = NRF_POWER->RESETREAS;
+    NRF_POWER->RESETREAS = r;
+    if (r & (1u << 1)) return 1;  /* DOG */
+    if (r & (1u << 3)) return 4;  /* LOCKUP */
+    if (r & (1u << 2)) return 2;  /* SREQ */
+    if (r & (1u << 0)) return 5;  /* RESETPIN */
+    return 0;
+}
+
+static void sys_restart(void *ctx)
+{
+    (void)ctx;
+    LOG("factory reset done, restarting");
+    for (volatile uint32_t i = 0; i < 2000000u; i++) {
+    }
+    NVIC_SystemReset();
+}
+
 /* ---------------- helpers ---------------- */
 
 static void derive(uint8_t tag, uint64_t eui, uint8_t out[16])
@@ -178,32 +227,40 @@ static void start(void)
     uint32_t now = hal_millis();
     lock_main_init(&lm, &ble_periph_ops, NULL, &hooks, NULL, id.eui, KEY_LINK, KEY_APP, ble_periph_random() | 1u,
                    txctr, keymap, now);
+    sys.reset_cause = reset_cause;
+    sys.reboot = sys_restart;
+    ble_node_set_sys(&lm.node, &sys, NULL, now);
 
     /* binding: changed over the air (CFG_BLE_GW) wins over the console one */
     binding_nvm_t b;
     memset(&b, 0, sizeof(b));
     const ble_gw_t *gws = id.gw;
     uint8_t n = id.ngw;
-    if (hal_nvm_read(NVM_BINDING, &b, sizeof(b)) > 0 && b.n > 0 && b.n <= SLB_MAX_GW) {
+    /* a record with n = 0 is a factory reset: install mode */
+    if (hal_nvm_read(NVM_BINDING, &b, sizeof(b)) > 0 && b.n <= SLB_MAX_GW) {
         gws = b.gw;
         n = b.n;
     }
     for (uint8_t i = 0; i < n; i++) ble_node_set_group_keys(&lm.node, i, KEY_GRP_LINK(i), KEY_GRP_APP(i));
-    if (n) ble_node_bind(&lm.node, gws, n, now);
+    ble_node_bind(&lm.node, gws, n, now); /* n = 0: install mode */
     started = true;
     next_wake = now;
     show();
-    LOG("lock running%s", n ? "" : " (not bound: gateways cannot connect; local opening works)");
+    LOG("lock running%s", n ? "" : " (install mode: any card / 123456# opens until bound)");
 }
 
 static void save_and_restart(void)
 {
-    id.magic = IDENT_MAGIC;
-    if (hal_nvm_write(NVM_IDENTITY, &id, sizeof(id)) != 0) {
-        LOG("save failed");
+    if (!id.eui || !key_set(id.k_link) || !key_set(id.k_app)) {
+        LOG("err missing eui/klink/kapp");
         return;
     }
-    LOG("saved, restarting");
+    id.magic = IDENT_MAGIC;
+    if (hal_nvm_write(NVM_IDENTITY, &id, sizeof(id)) != 0) {
+        LOG("err save failed");
+        return;
+    }
+    LOG("save ok");
     for (volatile uint32_t i = 0; i < 2000000u; i++) {
     }
     NVIC_SystemReset();
@@ -292,12 +349,37 @@ static void cli(char *line, uint32_t now)
             show();
             LOG("type 'save' to store and restart");
         }
-    } else if (!strcmp(c, "eui") && argc == 2) {
-        ok = parse_u64(argv[1], &id.eui);
-    } else if (!strcmp(c, "klink") && argc == 2) {
-        ok = parse_hex(argv[1], id.k_link, 16) == 16;
-    } else if (!strcmp(c, "kapp") && argc == 2) {
-        ok = parse_hex(argv[1], id.k_app, 16) == 16;
+    } else if (!strcmp(c, "info")) {
+        char e[17];
+        eui_str(id.eui, e);
+        LOG("info role=lock fw=%u.%u.%u+%u eui=%s prov=%d", sys.fw_ver[0], sys.fw_ver[1], sys.fw_ver[2],
+            sys.fw_ver[3], id.eui ? e : "-", started ? 1 : 0);
+        return;
+    } else if (!strcmp(c, "devid")) {
+        LOG("devid %08lx%08lx", (unsigned long)NRF_FICR->DEVICEID[1], (unsigned long)NRF_FICR->DEVICEID[0]);
+        return;
+    } else if (!strcmp(c, "kcv")) {
+        char a[7], b[7];
+        kcv_str(id.k_link, a);
+        kcv_str(id.k_app, b);
+        LOG("kcv klink=%s kapp=%s", a, b);
+        return;
+    } else if ((!strcmp(c, "eui") || !strcmp(c, "klink") || !strcmp(c, "kapp")) && argc == 2) {
+        if (started) {
+            LOG("err provisioned (type 'erase' first)");
+            return;
+        }
+        if (!strcmp(c, "eui")) {
+            ok = parse_u64(argv[1], &id.eui);
+        } else {
+            ok = parse_hex(argv[1], !strcmp(c, "klink") ? id.k_link : id.k_app, 16) == 16;
+        }
+        if (ok) {
+            LOG("%s ok", c);
+        } else {
+            LOG("err bad hex");
+        }
+        return;
     } else if (!strcmp(c, "bind") && (argc == 3 || argc == 5)) {
         ble_gw_t g[SLB_MAX_GW];
         memset(g, 0, sizeof(g));
@@ -378,7 +460,7 @@ static void cli(char *line, uint32_t now)
     } else {
         ok = false;
     }
-    if (!ok) LOG("? (type 'help')");
+    if (!ok) LOG("err %s (type 'help')", c);
     next_wake = now; /* run the lock logic right after any command */
 }
 
@@ -456,6 +538,7 @@ static void door_sensor(uint32_t now)
 
 int main(void)
 {
+    reset_cause = read_reset_cause();
     console_init();
     LOG("smart-lock BLE lock prototype, " BOARD_NAME);
     for (int i = 0; i < 4; i++) nrf_gpio_cfg_input(btn_pin[i], NRF_GPIO_PIN_PULLUP);

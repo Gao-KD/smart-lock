@@ -242,7 +242,9 @@ static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
     } b;
     memset(&b, 0, sizeof(b));
     b.n = n > SLB_MAX_GW ? SLB_MAX_GW : n;
-    memcpy(b.gw, gws, b.n * sizeof(ble_gw_t));
+    if (gws && b.n) memcpy(b.gw, gws, b.n * sizeof(ble_gw_t));
+    /* n = 0 (factory reset): an empty record, so the console binding in the
+     * identity does not come back at the next boot either */
     (void)hal_nvm_write(NVM_BINDING, &b, sizeof(b));
 }
 
@@ -349,6 +351,24 @@ static void on_write_evt(const qevt_t *e, uint32_t now)
     }
 }
 
+/* Install mode lets any central in as a would-be gateway. One that turns on
+ * PHONE_TX notifications before TX is the installer's phone (11.2): the
+ * connection moves to the phone slot and gets the CHALLENGE. */
+static void install_phone_check(uint32_t now)
+{
+    if (!gw_conn || ph_conn || !ble_node_install_pending(&lm->node)) return;
+    if (!bt_gatt_is_subscribed(gw_conn, ATTR_PH_TX, BT_GATT_CCC_NOTIFY) ||
+        bt_gatt_is_subscribed(gw_conn, ATTR_TX, BT_GATT_CCC_NOTIFY)) {
+        return;
+    }
+    ph_conn = gw_conn;
+    gw_conn = NULL;
+    memset(&gw_tx, 0, sizeof(gw_tx)); /* the AUTH_REQ meant for a gateway */
+    memset(&ph_tx, 0, sizeof(ph_tx));
+    LOG("install mode: the central is a phone (PHONE_TX subscribed first)");
+    ble_node_install_to_phone(&lm->node, now);
+}
+
 bool ble_periph_process(uint32_t now)
 {
     bool any = false;
@@ -379,6 +399,7 @@ bool ble_periph_process(uint32_t now)
             on_write_evt(&e, now);
             break;
         case Q_CCC:
+            install_phone_check(now);
             tx_flush(&gw_tx, gw_conn, ATTR_TX);
             tx_flush(&ph_tx, ph_conn, ATTR_PH_TX);
             break;

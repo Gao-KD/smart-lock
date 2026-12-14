@@ -207,8 +207,40 @@ static void test_inputs(void)
     uint8_t before = m.app.evq_count;
     lock_main_input(&m, LOCK_IN_TAMPER, true, 7000);
     CHECK(m.app.evq_count > before);
+    /* short press: 3 min maintenance window, no alarm */
+    before = m.app.evq_count;
     lock_main_input(&m, LOCK_IN_SETUP_KEY, true, 8000);
-    CHECK((int32_t)(m.node.phone_until - 8000) > 0);
+    lock_main_input(&m, LOCK_IN_SETUP_KEY, false, 8300);
+    CHECK((int32_t)(m.node.phone_until - (8300 + SLB_MAINT_WINDOW_MS - 1)) >= 0);
+    CHECK_EQ(m.app.evq_count, before);
+}
+
+/* 17.4: held 10 s. Bound: alarm 8, no reset. Install mode: trial data cleared. */
+static void test_setup_key_long_press(void)
+{
+    setup();
+    CHECK(!m.app.install_mode);
+    uint8_t before = m.app.evq_count;
+    lock_main_input(&m, LOCK_IN_SETUP_KEY, true, 1000);
+    uint32_t next = lock_main_tick(&m, 1000);
+    CHECK((int32_t)(next - (1000 + LOCK_MAIN_SETUP_LONG_MS)) <= 0);
+    lock_main_tick(&m, 1000 + LOCK_MAIN_SETUP_LONG_MS);
+    CHECK(m.app.evq_count > before);
+    CHECK_EQ(m.app.evq[(m.app.evq_head + m.app.evq_count - 1) % LOCK_EVT_QUEUE].type, SLP_EVT_ALARM);
+    CHECK((int32_t)(m.node.phone_until - (1000 + LOCK_MAIN_SETUP_LONG_MS)) > 0);
+    uint8_t after = m.app.evq_count;
+    lock_main_input(&m, LOCK_IN_SETUP_KEY, false, 12000); /* release: not a second action */
+    lock_main_tick(&m, 12000);
+    CHECK_EQ(m.app.evq_count, after);
+
+    /* install mode: records and settings go */
+    ble_node_bind(&m.node, NULL, 0, 13000);
+    CHECK(m.app.install_mode);
+    m.app.cfg.volume = 0;
+    lock_main_input(&m, LOCK_IN_SETUP_KEY, true, 14000);
+    lock_main_tick(&m, 14000 + LOCK_MAIN_SETUP_LONG_MS);
+    CHECK_EQ(m.app.evq_count, 0);
+    CHECK(m.app.cfg.volume != 0);
 }
 
 static void test_low_battery_checked_periodically(void)
@@ -230,6 +262,7 @@ int main(void)
     RUN(test_card_goes_up);
     RUN(test_keypad_and_bell);
     RUN(test_inputs);
+    RUN(test_setup_key_long_press);
     RUN(test_low_battery_checked_periodically);
     UNIT_DONE();
 }

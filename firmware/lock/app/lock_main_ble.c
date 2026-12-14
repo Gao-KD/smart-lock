@@ -67,10 +67,18 @@ void lock_main_input(lock_main_t *m, lock_input_t in, bool active, uint32_t now)
         if (active) lock_app_mech_key(&m->app);
         break;
     case LOCK_IN_SETUP_KEY:
-        /* Installer / maintenance: open the phone window (installer app). */
-        if (active) {
-            mlog(m, "setup key: BLE open for the installer app");
-            ble_node_phone_wake(&m->node, now);
+        /* 17.4: short press opens the 3 min maintenance window; held 10 s
+         * (handled in lock_main_tick, while still held) is the local reset. */
+        if (active && !m->setup_down) {
+            m->setup_down = true;
+            m->setup_long = false;
+            m->setup_at = now;
+        } else if (!active && m->setup_down) {
+            m->setup_down = false;
+            if (!m->setup_long) {
+                mlog(m, "setup key: maintenance window open for 3 min");
+                ble_node_maint_window(&m->node, now);
+            }
         }
         break;
     }
@@ -90,8 +98,25 @@ static uint32_t earlier(uint32_t a, uint32_t b, uint32_t now)
     return (int32_t)(a - now) <= (int32_t)(b - now) ? a : b;
 }
 
+static void setup_long_press(lock_main_t *m, uint32_t now)
+{
+    m->setup_long = true;
+    if (m->app.install_mode) {
+        /* nothing secret on an unbound lock: clear the trial records and settings */
+        lock_app_erase(&m->app, SLP_RESET_CREDS | SLP_RESET_CONFIG | SLP_RESET_LOGS);
+        mlog(m, "setup key held 10 s: install mode, records and settings cleared");
+    } else {
+        lock_app_reset_attempt(&m->app);
+        mlog(m, "setup key held 10 s: bound lock, not reset (alarm sent); maintenance window open");
+    }
+    ble_node_maint_window(&m->node, now);
+}
+
 uint32_t lock_main_tick(lock_main_t *m, uint32_t now)
 {
+    if (m->setup_down && !m->setup_long && now - m->setup_at >= LOCK_MAIN_SETUP_LONG_MS) {
+        setup_long_press(m, now);
+    }
     lock_app_tick(&m->app);
     unsigned a = keypad_tick(&m->kp, now);
     if (a && m->hooks && m->hooks->keypad_feedback) m->hooks->keypad_feedback(m->hctx, a);
@@ -105,5 +130,6 @@ uint32_t lock_main_tick(lock_main_t *m, uint32_t now)
     next = earlier(next, m->batt_due_ms, now);
     if (keypad_deadline(&m->kp)) next = earlier(next, keypad_deadline(&m->kp), now);
     if (app_timers_running(m)) next = earlier(next, now + LOCK_MAIN_APP_TICK_MS, now);
+    if (m->setup_down && !m->setup_long) next = earlier(next, m->setup_at + LOCK_MAIN_SETUP_LONG_MS, now);
     return (int32_t)(next - now) < 0 ? now : next;
 }

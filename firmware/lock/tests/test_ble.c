@@ -842,6 +842,16 @@ static void test_v11_vectors(void)
     CHECK_EQ(b[1], SLP_CMD_STATUS);
     CHECK_EQ(slp_le32(b + 2), 3001u);
 
+    /* 19.3 KCV, as the factory console prints it */
+    {
+        static const uint8_t zero[16];
+        uint8_t c[16];
+        slp_aes128_encrypt((const uint8_t *)"0123456789abcdef", zero, c);
+        CHECK(c[0] == 0x0b && c[1] == 0x9b && c[2] == 0x15);
+        slp_aes128_encrypt(ka, zero, c);
+        CHECK(c[0] == 0xb6 && c[1] == 0x2c && c[2] == 0x2f);
+    }
+
     /* N7 OTA_HASH = SHA-256("smart-lock demo image"); also FIPS "abc" */
     uint8_t h[SLP_SHA256_LEN];
     slp_sha256_t sh;
