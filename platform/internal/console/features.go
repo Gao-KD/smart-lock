@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Gao-KD/smart-lock/common/slpgo/simnet"
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
 )
@@ -230,7 +229,7 @@ func (c *Console) registerFeatures(mux *http.ServeMux) {
 		}
 		l.ofpIndex[hour] = idx + 1
 		c.mu.Unlock()
-		code := slp.OfflinePassword(simnet.Key(simnet.TagApp, eui), eui, kind, idx, hour)
+		code := slp.OfflinePassword(AppKey(c.Reg.Fleet, eui), eui, kind, idx, hour)
 		until := slp.OfflineWindow(kind, hour)
 		c.AddEvent(eui, "cmd", fmt.Sprintf("平台生成离线密码 (%s，有效至 %s)，不经过网络下发", desc, until.Format("01-02 15:04")))
 		writeJSON(w, http.StatusOK, map[string]any{"password": code, "kind": b.Kind, "desc": desc, "valid_until": until})
@@ -254,7 +253,7 @@ func (c *Console) registerFeatures(mux *http.ServeMux) {
 			flags = slp.CredFAdmin
 		}
 		to := time.Now().Add(time.Duration(b.Hours) * time.Hour)
-		tok := slp.BLEToken(simnet.Key(simnet.TagApp, eui), eui, b.UserID, to, flags)
+		tok := slp.BLEToken(AppKey(c.Reg.Fleet, eui), eui, b.UserID, to, flags)
 		c.AddEvent(eui, "cmd", fmt.Sprintf("平台给用户 %d 签发手机蓝牙钥匙 (有效至 %s)", b.UserID, to.Format("01-02 15:04")))
 		writeJSON(w, http.StatusOK, map[string]any{"token": strings.ToUpper(hex.EncodeToString(tok)), "valid_to": to})
 	}))

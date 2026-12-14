@@ -106,6 +106,7 @@ type Console struct {
 	Svc          *dispatch.Service
 	Sim          *SimCtl
 	OfflineAfter time.Duration
+	FleetOpt     FleetOptions // production devices (Reg.Fleet), see fleet_http.go
 
 	mu       sync.Mutex
 	locks    map[uint64]*LockView
@@ -257,7 +258,7 @@ func (c *Console) HandleUplink(gateway, kind string, payload []byte) {
 }
 
 func (c *Console) onLockUplink(eui uint64, u upMsg) {
-	seq, m, err := slp.OpenUp(simnet.Key(simnet.TagApp, eui), eui, u.AppPayload)
+	seq, m, err := slp.OpenUp(AppKey(c.Reg.Fleet, eui), eui, u.AppPayload)
 	if err != nil {
 		c.AddEvent(eui, "security", "上行消息端到端 MIC 校验失败，丢弃")
 		return
@@ -313,6 +314,9 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		name := slp.ResultNames[res]
 		c.mu.Unlock()
 		c.Svc.OnResult(eui, m.MsgID, name)
+		if c.Reg.Fleet != nil {
+			c.Reg.Fleet.OnResult(eui, m.MsgID, name == "OK" || name == "DUPLICATE")
+		}
 		rec, _ := c.Svc.Record(m.MsgID)
 		if rec.Group == 0 {
 			c.AddEvent(eui, "cmd", fmt.Sprintf("%s (指令 %d) 执行结果: %s", rec.CmdName, m.MsgID, name))
@@ -490,6 +494,15 @@ type linkMsg struct {
 // commands through it; "down" from the gateway that is not the current
 // route is stale and ignored.
 func (c *Console) onLink(gateway string, eui uint64, lm linkMsg) {
+	if c.Reg.Fleet != nil && c.Reg.Fleet.HasLock(eui) {
+		if lm.State == "unbound" || lm.State == "up" {
+			c.Reg.Fleet.ObserveRSSI(eui, gateway, lm.RSSI)
+		}
+		if lm.State == "unbound" {
+			return
+		}
+		c.ensureFleetLock(eui)
+	}
 	c.mu.Lock()
 	l := c.locks[eui]
 	if l == nil {
@@ -534,5 +547,6 @@ func (c *Console) onLink(gateway string, eui uint64, lm linkMsg) {
 	c.mu.Unlock()
 	if lm.State == "up" {
 		c.Svc.LockSeen(context.Background(), eui)
+		c.sendBinding(eui, gateway)
 	}
 }
