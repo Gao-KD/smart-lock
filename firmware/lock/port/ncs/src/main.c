@@ -281,6 +281,17 @@ static void save_and_restart(void)
     restart();
 }
 
+/* A binding typed on the console replaces one received over the air (the
+ * NVM_BINDING record wins at boot, an empty one meaning install mode). */
+static void console_binding(void)
+{
+    binding_nvm_t b;
+    memset(&b, 0, sizeof(b));
+    b.n = id.ngw;
+    memcpy(b.gw, id.gw, sizeof(b.gw));
+    (void)hal_nvm_write(NVM_BINDING, &b, sizeof(b));
+}
+
 /* ---------------- console ---------------- */
 
 static void type_keys(const char *s, uint32_t now)
@@ -327,7 +338,7 @@ static void help(void)
     LOG("identity (then 'save'):");
     LOG("  sim <building> <floor> <room> [rooms/floor=10] [floors=1] [locks/gw=10]   demo platform lock");
     LOG("  eui <16 hex> | klink <32 hex> | kapp <32 hex>");
-    LOG("  bind <primary gw EUI> <addr 12 hex|demo> [<backup gw EUI> <addr|demo>]");
+    LOG("  bind <primary gw EUI> <addr 12 hex|demo> [<backup gw EUI> <addr|demo>] | bind none (install mode)");
     LOG("  grp <0|1> <K_grp_link 32 hex> <K_grp_app 32 hex>     group keys per bound gateway");
     LOG("  show | save | erase | reboot");
     LOG("at the door:");
@@ -372,6 +383,7 @@ static void cli(char *line, uint32_t now)
                 LOG("%s gateway gw-%d-%d", s == 0 ? "primary" : "backup", b, gl[s]);
                 id.ngw++;
             }
+            console_binding();
             show();
             LOG("type 'save' to store and restart");
         }
@@ -413,6 +425,10 @@ static void cli(char *line, uint32_t now)
             LOG("err bad hex");
         }
         return;
+    } else if (!strcmp(c, "bind") && argc == 2 && !strcmp(argv[1], "none")) {
+        id.ngw = 0; /* install mode after 'save' (binding from the platform / installer app) */
+        memset(id.gw, 0, sizeof(id.gw));
+        console_binding();
     } else if (!strcmp(c, "bind") && (argc == 3 || argc == 5)) {
         ble_gw_t g[SLB_MAX_GW];
         memset(g, 0, sizeof(g));
@@ -431,6 +447,7 @@ static void cli(char *line, uint32_t now)
         if (ok) {
             memcpy(id.gw, g, sizeof(g));
             id.ngw = n;
+            console_binding();
         }
     } else if (!strcmp(c, "grp") && argc == 4) {
         int i = atoi(argv[1]);

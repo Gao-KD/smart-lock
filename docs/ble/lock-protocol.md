@@ -1399,12 +1399,15 @@ MAC 明文  2107008004000000
 | `common/slpgo/`（Go） | 同一协议的 Go 实现，含 v1.1 新增常量和编码（`slp/ops.go`、`ble/maint.go`）与全部测试向量 |
 | `firmware/lock/ble/ble_link.[ch]` | 门锁链路状态机（白名单角色、广播间隔、窗口、认证超时），纯逻辑 |
 | `firmware/lock/ble/ble_node.[ch]` | 门锁 BLE 节点：认证、收发、ACK、心跳、上行队列、绑定、组播、手机钥匙；移植只需实现 `ble_node_ops_t` |
-| `firmware/lock/app/lock_app.[ch]` | 门锁业务：凭证库、开门判定、告警、日志、指令执行 |
+| `firmware/lock/app/lock_app.[ch]` | 门锁业务：凭证库、开门判定、告警、日志、指令执行；v1.1 的 CONFIG_GET、CRED_QUERY、体验模式、配置与 AUTH_NO 持久化 |
+| `firmware/lock/app/lock_ota.[ch]` | 固件升级会话（第 18 节）：续传、SHA-256 校验、试运行确认、回滚判断；移植只需实现 `lock_ota_ops_t`（升级槽读写、MCUboot 请求） |
+| `firmware/lock/port/ncs/src/ota_ncs.c` | nRF54L15 上的升级槽（MCUboot swap-using-move） |
+| `tools/maint/slmaint.py` | 台架用“安装 App”：电脑蓝牙扮演手机，维护登录并中继平台封装好的指令 |
 | `firmware/lock/hal/hal.h` | 硬件抽象：电机、门磁、蜂鸣器、存储、时间、电池 |
 | `firmware/lock/port/ncs/` | nRF54L15 DK 门锁原型（Zephyr），`firmware/lock/port/nrf52/` 为 nRF52 DK 原型，`firmware/lock/port/efr32/` 为 EFR32 适配 |
 | `firmware/lock/tests/` | 单元测试，`ctest` 运行 |
 
-参考实现覆盖第 5–12、14–16 节和 9.4 / 13.4 的安装模式与绑定；**v1.1 新增的手机维护通道、新查询指令、恢复出厂、OTA 由门锁开发方按本文实现**（Go 侧编码与向量已就绪，可用来生成和核对报文）。
+参考实现覆盖第 5–19 节：v1.1 新增的安装模式与体验模式、新查询指令、恢复出厂、OTA、手机维护通道、室内设置键和产测串口都已在门锁固件里实现（`ble_node.c`、`lock_app.c`、`lock_ota.c`，nRF54L15 DK 带 MCUboot 升级），单元测试覆盖第 22.2 节的 N4、N5、N7 向量。开发板上的测试步骤见 [nrf54l15-dk-lock-bench.md 第 8 节](nrf54l15-dk-lock-bench.md#8-协议-v11-新功能测试)。nRF52 DK 原型和 EFR32 适配不带 OTA（OTA_BEGIN 回 UNKNOWN），nRF52 原型在安装模式下不区分先订阅 PHONE_TX 的手机。
 
 编译测试（PC）：
 
