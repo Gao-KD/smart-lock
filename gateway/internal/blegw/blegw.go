@@ -97,7 +97,7 @@ type Config struct {
 // LinkMsg is published on up/link when a lock's connection comes up or goes down.
 type LinkMsg struct {
 	LockEUI runtime.HexEUI `json:"lock_eui"`
-	State   string         `json:"state"` // up, down
+	State   string         `json:"state"` // up, down, unbound (install mode: heard, not connected)
 	Role    string         `json:"role"`  // primary, backup
 	RSSI    int8           `json:"rssi,omitempty"`
 	Reason  string         `json:"reason,omitempty"`
@@ -169,6 +169,7 @@ type Manager struct {
 	mu         sync.Mutex
 	locks      map[uint64]*lockState
 	connecting uint64
+	seen       map[uint64]time.Time // unbound locks reported (install mode)
 	fc         uint32
 	seq        uint8
 	order      uint64
@@ -392,6 +393,9 @@ func (m *Manager) Handle(ev Event) {
 	defer m.mu.Unlock()
 	now := m.cfg.Now()
 	st := m.locks[ev.EUI]
+	if ev.Kind == EvAdv {
+		m.reportUnbound(ev, now)
+	}
 	if st == nil {
 		if ev.Kind == EvConnected {
 			_ = m.link.Disconnect(ev.EUI) // not ours (should not happen with the filter list)
@@ -426,6 +430,35 @@ func (m *Manager) Handle(ev Event) {
 	}
 }
 
+// UnboundReportEvery: an unbound lock (install mode) heard by this gateway
+// is reported on up/link at most this often, with its RSSI, so the platform
+// can choose its primary and backup (docs/manufacturing.md). Unverified:
+// the gateway may not hold that lock's K_link; it is only a hint.
+const UnboundReportEvery = 30 * time.Second
+
+func (m *Manager) reportUnbound(ev Event, now time.Time) {
+	a, err := ble.ParseAdv(ev.Data)
+	if err != nil || a.Flags&ble.FlagUnbound == 0 {
+		return
+	}
+	if m.seen == nil {
+		m.seen = map[uint64]time.Time{}
+	}
+	if t, ok := m.seen[a.EUI]; ok && now.Sub(t) < UnboundReportEvery {
+		return
+	}
+	if len(m.seen) > 256 {
+		for k, t := range m.seen {
+			if now.Sub(t) >= UnboundReportEvery {
+				delete(m.seen, k)
+			}
+		}
+	}
+	m.seen[a.EUI] = now
+	m.pub.Publish(topics.UpLink, LinkMsg{LockEUI: runtime.HexEUI(a.EUI), State: "unbound", RSSI: ev.RSSI,
+		AtMs: now.UnixMilli()}, false)
+}
+
 func (m *Manager) onAdv(st *lockState, ev Event, now time.Time) {
 	a, err := ble.ParseAdv(ev.Data)
 	if err != nil || a.EUI != st.conf.EUI || !a.Verify(st.key) {
@@ -444,7 +477,8 @@ func (st *lockState) eligible(now time.Time) bool {
 	if st.st != stIdle || now.Sub(st.advAt) > 3*time.Second || st.advAt.IsZero() || now.Before(st.retryAt) {
 		return false
 	}
-	return st.conf.Role == ble.RolePrimary || st.advFlags&ble.FlagAny != 0
+	// an unbound lock (install mode) takes whichever listed gateway comes
+	return st.conf.Role == ble.RolePrimary || st.advFlags&(ble.FlagAny|ble.FlagUnbound) != 0
 }
 
 // tryConnect starts one connection at a time (a central creates one link
@@ -553,7 +587,7 @@ func (m *Manager) onFrame(st *lockState, b []byte, now time.Time) {
 		}
 		if r, ok := ble.ParseAuthReq(g.Payload); ok && st.st == stLinked {
 			m.seq++
-			rsp := ble.Unicast(slp.FTMacCmd, false, m.seq, m.nextFC(), ble.AuthRsp(r.Challenge[:], uint32(now.Unix()), st.conf.Role))
+			rsp := ble.Named(ble.Unicast(slp.FTMacCmd, false, m.seq, m.nextFC(), ble.AuthRsp(r.Challenge[:], uint32(now.Unix()), st.conf.Role)), m.cfg.EUI)
 			if m.write(st, rsp, st.key) != nil {
 				return
 			}
@@ -566,6 +600,9 @@ func (m *Manager) onFrame(st *lockState, b []byte, now time.Time) {
 			}
 			if r.Flags&ble.FlagAlarm != 0 {
 				reason += ", alarm pending"
+			}
+			if st.advFlags&ble.FlagUnbound != 0 {
+				reason += ", unbound"
 			}
 			m.pub.Publish(topics.UpLink, LinkMsg{LockEUI: runtime.HexEUI(st.conf.EUI), State: "up", Role: roleName(st.conf.Role),
 				RSSI: st.rssi, Reason: reason, AtMs: now.UnixMilli()}, false)

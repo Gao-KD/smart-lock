@@ -13,8 +13,12 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -25,9 +29,14 @@ import (
 	"github.com/Gao-KD/smart-lock/common/slpgo/simnet"
 	"github.com/Gao-KD/smart-lock/platform/internal/console"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
+	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "importkey" {
+		importKeyCmd(os.Args[2:])
+		return
+	}
 	httpAddr := flag.String("http", ":8080", "web console / API listen address")
 	brokerURL := flag.String("mqtt", "tcp://127.0.0.1:1883", "MQTT broker URL")
 	embedded := flag.String("embedded-broker", "", "run an embedded MQTT broker on this address (e.g. :1883)")
@@ -38,6 +47,9 @@ func main() {
 	rooms := flag.Int("rooms", 30, "rooms per floor")
 	floorsPerGW := flag.Int("floors-per-gw", 6, "floors served by one gateway")
 	locksPerGW := flag.Int("locks-per-gw", 0, "BLE edition: rooms per gateway segment (0 = 433 MHz edition)")
+	fleetDir := flag.String("fleet", "", "production devices: registry directory (fleet.json + kek, created if missing); empty = simulator only")
+	importKey := flag.String("import-key", "", "private key that opens the factory import files (platform importkey)")
+	installToken := flag.String("install-token", "", "token the installer page and /api/fleet need (X-Install-Token); empty = none")
 	offline := flag.Duration("offline-after", 95*time.Minute, "lock shown offline after this long without uplink (3 heartbeats + margin)")
 	flag.Parse()
 
@@ -57,10 +69,34 @@ func main() {
 
 	layout := simnet.Layout{Building: *building, Floors: *floors, Rooms: *rooms, FloorsPerGW: *floorsPerGW, LocksPerGW: *locksPerGW}
 	pub := &mqttPublisher{}
-	reg := console.Registry{Tenant: *tenant, Layout: layout, Routes: console.NewRoutes()}
-	svc := dispatch.New(dispatch.Config{}, reg, console.Sealer{}, pub)
+	gwPub := &gwConfigPublisher{tenant: *tenant}
+	var fl *fleet.Fleet
+	if *fleetDir != "" {
+		kek, err := fleet.LoadOrCreateKEK(filepath.Join(*fleetDir, "kek"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		fl, err = fleet.Open(fleet.Config{Path: filepath.Join(*fleetDir, "fleet.json"), KEK: kek, Tenant: *tenant,
+			OnGWChanged: func(ids []string) { gwPub.publish(console.FleetGatewayConfigs(gwPub.fleet, ids)) }})
+		if err != nil {
+			log.Fatal(err)
+		}
+		gwPub.fleet = fl
+		log.Printf("fleet registry: %s (%d gateways)", *fleetDir, len(fl.GatewayIDs()))
+	}
+	reg := console.Registry{Tenant: *tenant, Layout: layout, Routes: console.NewRoutes(), Fleet: fl}
+	svc := dispatch.New(dispatch.Config{}, reg, console.Sealer{Fleet: fl}, pub)
 	con := console.New(*tenant, layout, svc, *offline)
-	con.Reg = reg                              // one route table for dispatch and console
+	con.Reg = reg // one route table for dispatch and console
+	con.FleetOpt.InstallToken = *installToken
+	if *importKey != "" {
+		k, err := fleet.LoadImportKey(*importKey)
+		if err != nil {
+			log.Fatal(err)
+		}
+		con.FleetOpt.ImportKey = k
+	}
+	con.LoadFleet()
 	go con.RunBackground(context.Background()) // pulls missing lock records (READ_LOG)
 
 	if *locksim != "" {
@@ -83,6 +119,7 @@ func main() {
 			b, _ := json.Marshal(cfg)
 			c.Publish("sl/v1/"+*tenant+"/"+id+"/down/gw", 1, true, b)
 		}
+		gwPub.publish(console.FleetGatewayConfigs(fl, nil))
 		// Production: shared subscription ($share/platform/...) over several
 		// instances, see gateway/internal/topics.PlatformSubscription.
 		c.Subscribe("sl/v1/"+*tenant+"/+/up/#", 1, func(_ mqtt.Client, m mqtt.Message) {
@@ -95,6 +132,7 @@ func main() {
 	client := mqtt.NewClient(opts)
 	pub.client = client
 	con.PublishRaw = func(topic string, b []byte) { client.Publish(topic, 1, false, b) }
+	gwPub.setClient(client)
 	client.Connect()
 
 	con.AddEvent(0, "system", "平台启动")
@@ -132,4 +170,48 @@ func (p *mqttPublisher) Publish(_ context.Context, b dispatch.Batch) error {
 		return context.DeadlineExceeded
 	}
 	return tok.Error()
+}
+
+// gwConfigPublisher publishes fleet gateways' down/gw (retained) whenever
+// the registry changes a gateway's lock list.
+type gwConfigPublisher struct {
+	mu     sync.Mutex
+	client mqtt.Client
+	tenant string
+	fleet  *fleet.Fleet
+}
+
+func (g *gwConfigPublisher) setClient(c mqtt.Client) {
+	g.mu.Lock()
+	g.client = c
+	g.mu.Unlock()
+}
+
+func (g *gwConfigPublisher) publish(cfgs map[string]json.RawMessage) {
+	g.mu.Lock()
+	c := g.client
+	g.mu.Unlock()
+	if c == nil || !c.IsConnected() {
+		return // published on (re)connect
+	}
+	for id, b := range cfgs {
+		c.Publish("sl/v1/"+g.tenant+"/"+id+"/down/gw", 1, true, []byte(b))
+	}
+}
+
+// importKeyCmd: platform importkey -out DIR
+// The private key stays on the platform; the public key goes to the factory.
+func importKeyCmd(args []string) {
+	fs := flag.NewFlagSet("importkey", flag.ExitOnError)
+	out := fs.String("out", ".", "directory for import.key (private, 0600) and import.pub (for the factory)")
+	_ = fs.Parse(args)
+	if err := os.MkdirAll(*out, 0o700); err != nil {
+		log.Fatal(err)
+	}
+	priv, pub := filepath.Join(*out, "import.key"), filepath.Join(*out, "import.pub")
+	if err := fleet.GenerateImportKey(priv, pub); err != nil {
+		log.Fatal(err)
+	}
+	b, _ := os.ReadFile(pub)
+	fmt.Printf("private key: %s (keep it on the platform, start with -import-key %s)\npublic key for the factory (%s): %s", priv, priv, pub, b)
 }

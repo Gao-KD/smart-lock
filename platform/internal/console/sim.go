@@ -12,6 +12,7 @@ import (
 	"github.com/Gao-KD/smart-lock/common/slpgo/simnet"
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
+	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
 )
 
 // Registry resolves locks from the simulated building layout (production:
@@ -22,11 +23,25 @@ type Registry struct {
 	// Routes: BLE edition, the gateway each lock is connected through now
 	// (from up/link). nil or no entry: the layout's default gateway.
 	Routes *Routes
+	// Fleet: production devices (imported from the factory, installed by
+	// scanning, docs/manufacturing.md); nil in the pure simulator.
+	Fleet *fleet.Fleet
 }
 
 func (r Registry) Lock(_ context.Context, eui uint64) (dispatch.LockInfo, error) {
 	b, f, room, ok := simnet.SplitLockEUI(eui)
 	if !ok || b != r.Layout.Building || f < 1 || f > r.Layout.Floors || room < 1 || room > r.Layout.Rooms {
+		if r.Fleet != nil {
+			if gw, ok := r.Fleet.LockRoute(eui); ok {
+				if g, ok := r.Routes.Get(eui); ok {
+					gw = g
+				}
+				if gw == "" {
+					return dispatch.LockInfo{}, errors.New("lock has no gateway yet")
+				}
+				return dispatch.LockInfo{EUI: eui, Tenant: r.Tenant, Gateway: gw}, nil
+			}
+		}
 		return dispatch.LockInfo{}, errors.New("not found")
 	}
 	gw := simnet.GatewayID(b, r.Layout.GatewayOf(f, room))
@@ -66,6 +81,11 @@ func (r *Routes) Set(eui uint64, gw string) {
 }
 
 func (r Registry) GatewaysOfBuilding(_ context.Context, _, building string) ([]string, error) {
+	if r.Fleet != nil {
+		if ids := r.Fleet.GatewaysOfBuilding(building); len(ids) > 0 {
+			return ids, nil
+		}
+	}
 	if building != strconv.Itoa(r.Layout.Building) {
 		return nil, fmt.Errorf("unknown building %q", building)
 	}
@@ -106,16 +126,31 @@ func gatewayEUI(id string) (uint64, error) {
 	return simnet.GatewayEUI(b, g), nil
 }
 
-// Sealer is the simulator's stand-in for the KMS-backed sealer: real
-// AES-128-CCM* end-to-end encryption, keys derived from the simulation
-// master key.
-type Sealer struct{}
+// Sealer: real AES-128-CCM* end-to-end encryption. Fleet devices use their
+// imported keys (production); the simulated building derives its keys from
+// the simulation master key.
+type Sealer struct{ Fleet *fleet.Fleet }
 
-func (Sealer) Seal(_ context.Context, eui uint64, cmd uint8, msgID uint32, exp time.Time, tlv []byte) ([]byte, error) {
-	return slp.SealDownRaw(simnet.Key(simnet.TagApp, eui), eui, cmd, msgID, uint32(exp.Unix()), tlv), nil
+// AppKey of a lock: imported, or the simulator's.
+func AppKey(fl *fleet.Fleet, eui uint64) []byte {
+	if fl != nil {
+		if k, ok := fl.AppKey(eui); ok {
+			return k
+		}
+	}
+	return simnet.Key(simnet.TagApp, eui)
 }
 
-func (Sealer) SealGroup(_ context.Context, _, gateway string, _ uint16, cmd uint8, msgID uint32, exp time.Time, tlv []byte) ([]byte, error) {
+func (s Sealer) Seal(_ context.Context, eui uint64, cmd uint8, msgID uint32, exp time.Time, tlv []byte) ([]byte, error) {
+	return slp.SealDownRaw(AppKey(s.Fleet, eui), eui, cmd, msgID, uint32(exp.Unix()), tlv), nil
+}
+
+func (s Sealer) SealGroup(_ context.Context, _, gateway string, _ uint16, cmd uint8, msgID uint32, exp time.Time, tlv []byte) ([]byte, error) {
+	if s.Fleet != nil {
+		if k, ge, ok := s.Fleet.GroupAppKey(gateway); ok {
+			return slp.SealDownRaw(k, ge, cmd, msgID, uint32(exp.Unix()), tlv), nil
+		}
+	}
 	ge, err := gatewayEUI(gateway)
 	if err != nil {
 		return nil, err

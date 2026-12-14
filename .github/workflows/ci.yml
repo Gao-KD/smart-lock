@@ -45,6 +45,20 @@ jobs:
           go vet ./...
           go test ./...
 
+  # Production-line provisioning tool against fake devices (pseudo-terminals).
+  provision-tool:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        working-directory: tools/provision
+        run: |
+          pip install -r requirements.txt
+          python -m unittest -v test_slprov
+
   # Whole system on one runner: 360 virtual locks, 2 gateways, platform,
   # then every feature demo end to end.
   sim-e2e:

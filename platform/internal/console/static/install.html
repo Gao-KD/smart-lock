@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>扫码安装</title>
+<style>
+  :root { --fg:#1d2330; --muted:#6b7280; --line:#d9dde3; --accent:#1f6feb; --ok:#1a7f37; --bad:#cf222e; --bg:#f6f7f9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color:var(--fg); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:12px 16px; font-weight:600; }
+  main { padding:12px 16px 40px; max-width:520px; margin:0 auto; }
+  section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:8px 0 3px; }
+  input { width:100%; font-size:17px; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  button { font-size:17px; padding:12px; border-radius:8px; border:1px solid var(--line); background:#fff; width:100%; margin-top:10px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  video, canvas { width:100%; border-radius:8px; background:#000; }
+  .msg { padding:10px; border-radius:8px; margin-top:10px; font-size:14px; }
+  .msg.ok { background:#dafbe1; color:var(--ok); }
+  .msg.bad { background:#ffebe9; color:var(--bad); }
+  .kv { font-size:14px; } .kv b { display:inline-block; min-width:5em; color:var(--muted); font-weight:400; }
+  ul { padding-left:18px; margin:6px 0 0; font-size:14px; }
+  .hidden { display:none; }
+  .muted { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>扫码安装（门锁 / 网关）</header>
+<main>
+  <section id="tokenBox" class="hidden">
+    <h2>安装口令</h2>
+    <input id="token" placeholder="向管理员要口令" autocomplete="off">
+    <button onclick="saveToken()">保存</button>
+  </section>
+
+  <section>
+    <h2>1. 扫设备标签</h2>
+    <video id="video" class="hidden" playsinline muted></video>
+    <button class="primary" id="scanBtn" onclick="scan()">扫码</button>
+    <input id="photo" type="file" accept="image/*" capture="environment" class="hidden" onchange="fromPhoto(this)">
+    <label>或手动输入标签上的编号</label>
+    <div class="row"><input id="code" placeholder="16 位编号，例如 a1b2c3d4e5f60708" autocapitalize="off"><button style="flex:0 0 5em;margin-top:0" onclick="lookup(code.value)">查询</button></div>
+    <div id="dev" class="kv"></div>
+  </section>
+
+  <section id="lockForm" class="hidden">
+    <h2>2. 门锁装在哪个房间</h2>
+    <div class="row">
+      <div><label>楼栋</label><input id="lBuilding" inputmode="numeric"></div>
+      <div><label>楼层</label><input id="lFloor" inputmode="numeric"></div>
+      <div><label>房间号</label><input id="lRoom" inputmode="numeric" placeholder="如 305"></div>
+    </div>
+    <button class="primary" onclick="install('lock')">确认安装</button>
+  </section>
+
+  <section id="gwForm" class="hidden">
+    <h2>2. 网关装在哪里</h2>
+    <div class="row">
+      <div><label>楼栋</label><input id="gBuilding" inputmode="numeric"></div>
+      <div><label>楼层</label><input id="gFloor" inputmode="numeric"></div>
+      <div><label>位置序号</label><input id="gPos" inputmode="numeric" placeholder="从楼梯口起 1、2…"></div>
+    </div>
+    <label>备注（可选）</label><input id="gNote" placeholder="如：东侧走廊吊顶">
+    <button class="primary" onclick="install('gateway')">确认安装</button>
+  </section>
+
+  <div id="result"></div>
+
+  <section>
+    <h2>本次已装</h2>
+    <ul id="done"></ul>
+    <p class="muted">门锁装上电池后，附近网关听到它会自动上报信号强度，平台据此选择主、备网关并完成绑定，不需要手工记录网关。</p>
+  </section>
+</main>
+<script src="vendor/jsQR.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let current = null, stream = null;
+const remember = ["lBuilding","lFloor","gBuilding","gFloor"];
+remember.forEach(k => { const v = localStorage.getItem("inst."+k); if (v) $(k).value = v; });
+$("token").value = localStorage.getItem("inst.token") || "";
+function saveToken(){ localStorage.setItem("inst.token", $("token").value.trim()); $("tokenBox").classList.add("hidden"); }
+
+async function api(method, path, body){
+  const r = await fetch(path, {method, headers: {"Content-Type":"application/json", "X-Install-Token": localStorage.getItem("inst.token")||""},
+                               body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401) { $("tokenBox").classList.remove("hidden"); throw new Error("需要安装口令"); }
+  const t = await r.text();
+  if (!r.ok) throw new Error(t.trim() || r.statusText);
+  return JSON.parse(t);
+}
+function show(el, ok, text){ el.innerHTML = '<div class="msg '+(ok?'ok':'bad')+'"></div>'; el.firstChild.textContent = text; }
+
+// label content: "SL1:L:<eui>" (lock) or "SL1:G:<eui>" (gateway)
+async function lookup(code){
+  code = (code||"").trim();
+  if (!code) return;
+  $("lockForm").classList.add("hidden"); $("gwForm").classList.add("hidden"); $("result").innerHTML = "";
+  try {
+    const r = await api("GET", "/api/fleet/devices/"+encodeURIComponent(code));
+    current = r.device;
+    const d = current, isLock = d.kind === "lock";
+    let where = d.building ? (isLock ? d.building+" 栋 "+d.room : d.building+" 栋 "+d.floor+" 层 位置 "+d.position) : "未安装";
+    $("dev").innerHTML = "";
+    const rows = [["类型", isLock ? "门锁" : "网关"], ["编号", d.eui], ["型号", d.model||"-"], ["状态", stateName(d.state)], ["位置", where]];
+    if (isLock && d.primary) rows.push(["网关", d.primary + (d.backup ? "（备：" + d.backup + "）" : "")]);
+    if (!isLock) rows.push(["网关 ID", d.id]);
+    rows.forEach(([k,v]) => { const p = document.createElement("div"); p.innerHTML = "<b></b> <span></span>"; p.children[0].textContent = k; p.children[1].textContent = v; $("dev").appendChild(p); });
+    $(isLock ? "lockForm" : "gwForm").classList.remove("hidden");
+    if (isLock) { $("lRoom").value = d.room || ""; $("lRoom").focus(); }
+  } catch (e) { current = null; $("dev").innerHTML = ""; show($("dev"), false, e.message); }
+}
+function stateName(s){ return {registered:"已入库，未安装", installed:"已安装，等待网关", assigned:"已分配网关，等待门锁连上", binding:"绑定中", bound:"已绑定"}[s] || s; }
+
+async function install(kind){
+  remember.forEach(k => localStorage.setItem("inst."+k, $(k).value.trim()));
+  const body = {code: current.eui};
+  if (kind === "lock") Object.assign(body, {building: $("lBuilding").value.trim(), floor: +$("lFloor").value, room: $("lRoom").value.trim()});
+  else Object.assign(body, {building: $("gBuilding").value.trim(), floor: +$("gFloor").value, position: +$("gPos").value, note: $("gNote").value.trim()});
+  try {
+    let d;
+    try { d = await api("POST", "/api/fleet/install", body); }
+    catch (e) {
+      if (kind === "lock" && /already has lock/.test(e.message) && confirm("该房间已登记了另一把锁，用这把替换吗？")) { body.replace = true; d = await api("POST", "/api/fleet/install", body); }
+      else throw e;
+    }
+    const text = kind === "lock"
+      ? "门锁已登记到 " + d.building + " 栋 " + d.room + "。" + (d.primary ? "主网关 " + d.primary + (d.backup ? "，备网关 " + d.backup : "") + "，门锁连上后自动绑定。" : "这栋楼还没有已安装的网关，网关装好后自动分配。")
+      : "网关 " + d.id + " 已登记到 " + d.building + " 栋 " + d.floor + " 层 位置 " + d.position + "。";
+    show($("result"), true, text);
+    const li = document.createElement("li"); li.textContent = (kind === "lock" ? "门锁 " + d.building + "-" + d.room : "网关 " + d.building + "栋" + d.floor + "层#" + d.position) + "  " + d.eui;
+    $("done").prepend(li);
+    $("lockForm").classList.add("hidden"); $("gwForm").classList.add("hidden"); $("code").value = ""; $("dev").innerHTML = ""; current = null;
+  } catch (e) { show($("result"), false, e.message); }
+}
+
+function decode(canvas){
+  const ctx = canvas.getContext("2d"), img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const q = jsQR(img.data, img.width, img.height, {inversionAttempts: "dontInvert"});
+  return q && q.data;
+}
+// Live camera needs HTTPS (or localhost); otherwise take a photo instead.
+async function scan(){
+  if (!window.isSecureContext || !navigator.mediaDevices) { $("photo").click(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}});
+  } catch (e) { $("photo").click(); return; }
+  const v = $("video"); v.srcObject = stream; v.classList.remove("hidden"); await v.play();
+  const c = document.createElement("canvas");
+  const tick = () => {
+    if (!stream) return;
+    if (v.videoWidth) {
+      c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d").drawImage(v, 0, 0);
+      const t = decode(c);
+      if (t) { stop(); $("code").value = t; lookup(t); return; }
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+function stop(){ if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $("video").classList.add("hidden"); }
+function fromPhoto(input){
+  const f = input.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas"), s = Math.min(1, 1600 / Math.max(img.width, img.height));
+    c.width = img.width * s; c.height = img.height * s; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const t = decode(c);
+    if (t) { $("code").value = t; lookup(t); } else show($("dev"), false, "照片里没识别到二维码，请靠近一点重拍，或手动输入编号");
+    URL.revokeObjectURL(img.src); input.value = "";
+  };
+  img.src = URL.createObjectURL(f);
+}
+</script>
+</body>
+</html>

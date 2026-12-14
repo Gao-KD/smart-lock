@@ -140,6 +140,15 @@ typedef struct {
     uint8_t  max_attempts;
 } gw_cfg_t;
 
+/* Unbound locks heard recently (install mode): reported on up/link with
+ * state "unbound" at most every GW_UNBOUND_REPORT_MS per lock. */
+#define GW_UNBOUND_SEEN 8u
+#define GW_UNBOUND_REPORT_MS 30000u
+typedef struct {
+    uint64_t eui;
+    uint32_t at;
+} gw_seen_t;
+
 typedef struct {
     gw_ops_t   ops;
     gw_cfg_t   cfg;
@@ -152,6 +161,7 @@ typedef struct {
     uint32_t   order;
     bool       grp_key;
     uint64_t   cfg_version;
+    gw_seen_t  seen[GW_UNBOUND_SEEN];
     gw_stats_t stats;
     gw_ota_t   ota[GW_OTA_SESSIONS];
 } gw_t;
