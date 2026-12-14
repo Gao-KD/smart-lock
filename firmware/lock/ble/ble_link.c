@@ -46,11 +46,18 @@ static void set_params(ble_link_t *l)
 /* Recomputes the advertising settings; ADV action when they changed. */
 static unsigned refresh_adv(ble_link_t *l, uint32_t now)
 {
-    if (l->state != BLE_LS_ADV) {
+    uint16_t ms;
+    uint8_t al;
+    if (l->state == BLE_LS_UNBOUND) {
+        /* install mode: anyone may connect, only K_link holders pass AUTH */
+        ms = after(now, l->install_until) ? SLB_ADV_INSTALL_IDLE_MS : SLB_ADV_INSTALL_MS;
+        al = SLB_ALLOW_PHONE;
+    } else if (l->state == BLE_LS_ADV) {
+        ms = adv_interval(l, now);
+        al = allowed(l, now);
+    } else {
         return 0;
     }
-    uint16_t ms = adv_interval(l, now);
-    uint8_t al = allowed(l, now);
     if (ms == l->adv_ms && al == l->allow) {
         return 0;
     }
@@ -67,9 +74,7 @@ static unsigned start_adv(ble_link_t *l, uint32_t now, uint32_t window_ms)
     l->window_until_ms = now + window_ms;
     l->adv_ms = 0;
     l->allow = 0;
-    if (l->state == BLE_LS_UNBOUND) {
-        return BLE_ACT_ADV; /* adv_ms 0: stop */
-    }
+    l->install = false;
     return refresh_adv(l, now) | BLE_ACT_ADV;
 }
 
@@ -80,14 +85,34 @@ void ble_link_init(ble_link_t *l)
     set_params(l);
 }
 
+void ble_link_install_peer(ble_link_t *l, uint64_t gw_eui)
+{
+    if (l->install && l->cur == 0) {
+        l->gw[0].eui = gw_eui;
+    }
+}
+
+unsigned ble_link_install_wake(ble_link_t *l, uint32_t now)
+{
+    l->install_until = now + SLB_INSTALL_WINDOW_MS;
+    return l->state == BLE_LS_UNBOUND ? refresh_adv(l, now) : 0;
+}
+
 unsigned ble_link_bind(ble_link_t *l, const ble_gw_t *gws, uint8_t n, uint32_t now)
 {
     if (n > SLB_MAX_GW) {
         n = SLB_MAX_GW;
     }
     uint64_t peer = l->cur >= 0 ? l->gw[l->cur].eui : 0;
+    if (n == 0 && l->ngw == 0 && l->state == BLE_LS_UNBOUND && l->adv_ms) {
+        return 0; /* already in install mode */
+    }
+    if (n == 0) {
+        l->install_until = now + SLB_INSTALL_WINDOW_MS; /* boot without binding */
+    }
     memcpy(l->gw, gws, n * sizeof(ble_gw_t));
     l->ngw = n;
+    l->install = false;
     if (l->state == BLE_LS_CONNECTED || l->state == BLE_LS_READY) {
         for (uint8_t i = 0; i < n; i++) {
             if (l->gw[i].eui == peer) {
@@ -106,6 +131,20 @@ unsigned ble_link_bind(ble_link_t *l, const ble_gw_t *gws, uint8_t n, uint32_t n
 unsigned ble_link_on_connect(ble_link_t *l, const uint8_t addr[6], uint32_t now,
                              const uint8_t challenge[SLB_CHALLENGE_LEN])
 {
+    if (l->state == BLE_LS_UNBOUND && l->ngw == 0 && l->adv_ms) {
+        /* install mode: provisional gateway, EUI from its AUTH_RSP */
+        memset(&l->gw[0], 0, sizeof(l->gw[0]));
+        memcpy(l->gw[0].addr, addr, 6);
+        l->gw[0].role = SLB_ROLE_PRIMARY;
+        l->install = true;
+        l->state = BLE_LS_CONNECTED;
+        l->cur = 0;
+        l->conn_at_ms = now;
+        l->adv_ms = 0;
+        l->connects++;
+        memcpy(l->challenge, challenge, SLB_CHALLENGE_LEN);
+        return BLE_ACT_ADV | BLE_ACT_SEND_AUTH;
+    }
     int8_t idx = -1;
     for (uint8_t i = 0; i < l->ngw; i++) {
         if (memcmp(l->gw[i].addr, addr, 6) == 0) {
@@ -189,6 +228,7 @@ unsigned ble_link_tick(ble_link_t *l, uint32_t now, bool idle)
         }
         return 0;
     case BLE_LS_ADV:
+    case BLE_LS_UNBOUND:
         return refresh_adv(l, now);
     default:
         return 0;
@@ -254,6 +294,11 @@ uint32_t ble_link_next_deadline(const ble_link_t *l, uint32_t now)
     case BLE_LS_READY:
         if (l->cur >= 0 && l->gw[l->cur].role == SLB_ROLE_BACKUP) {
             return l->ready_at_ms + SLB_BACKUP_RETURN_MS;
+        }
+        return now + 3600000u;
+    case BLE_LS_UNBOUND:
+        if (l->adv_ms && !after(now, l->install_until)) {
+            return l->install_until;
         }
         return now + 3600000u;
     default:

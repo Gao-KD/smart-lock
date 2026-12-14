@@ -168,6 +168,8 @@ static int link_up(gw_t *g, uint32_t now)
                  (uint32_t)f.payload[12] << 24;
     CHECK_EQ(t, (uint32_t)(NOW_UNIX / 1000));
     CHECK_EQ(f.payload[13], SLB_ROLE_PRIMARY);
+    CHECK_EQ(f.src_mode, SLP_ADDR_LONG); /* AUTH_RSP names the gateway (install mode) */
+    CHECK_EQ(f.src, GW_EUI);
     CHECK(find_pub(GW_UP_LINK, "\"state\":\"up\"") >= 0);
     return idx;
 }
@@ -295,6 +297,25 @@ static void test_backup_needs_any_flag(void)
     CHECK_EQ(fk.connects, 1);
     /* replayed advert counter is ignored */
     gw_on_connect_failed(&g, (uint8_t)gw_find(&g, LOCK1), 300);
+}
+
+static void test_unbound_lock(void)
+{
+    static gw_t g;
+    setup(&g);
+    /* not on this gateway's list: reported with its RSSI, at most every 30 s */
+    adv(&g, SLB_ADV_F_UNBOUND, 1, 100);
+    CHECK_EQ(fk.connects, 0);
+    CHECK(find_pub(GW_UP_LINK, "{\"lock_eui\":\"5a00000000010101\",\"state\":\"unbound\",\"rssi\":-60") >= 0);
+    int np = fk.npub;
+    adv(&g, SLB_ADV_F_UNBOUND, 2, 5000);
+    CHECK_EQ(fk.npub, np);
+    adv(&g, SLB_ADV_F_UNBOUND, 3, 100 + GW_UNBOUND_REPORT_MS);
+    CHECK_EQ(fk.npub, np + 1);
+    /* listed (even as backup): connects without waiting for "any" */
+    gw_add_lock(&g, LOCK1, SLB_ROLE_BACKUP, K_LINK1, 0);
+    adv(&g, SLB_ADV_F_UNBOUND, 4, 40000);
+    CHECK_EQ(fk.connects, 1);
 }
 
 static void test_command_delivery_and_uplink(void)
@@ -577,6 +598,7 @@ int main(void)
     RUN(test_config_unwrap);
     RUN(test_no_clock_no_connect);
     RUN(test_backup_needs_any_flag);
+    RUN(test_unbound_lock);
     RUN(test_command_delivery_and_uplink);
     RUN(test_retry_and_fail);
     RUN(test_status_json);
