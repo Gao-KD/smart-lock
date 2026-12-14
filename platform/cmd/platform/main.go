@@ -94,6 +94,7 @@ func main() {
 	})
 	client := mqtt.NewClient(opts)
 	pub.client = client
+	con.PublishRaw = func(topic string, b []byte) { client.Publish(topic, 1, false, b) }
 	client.Connect()
 
 	con.AddEvent(0, "system", "平台启动")

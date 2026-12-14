@@ -28,7 +28,7 @@ func TestParseRejectsForeignTopics(t *testing.T) {
 
 func TestSubscriptions(t *testing.T) {
 	subs := GatewaySubscriptions("s", "g")
-	if len(subs) != 2 || subs[0] != "sl/v1/s/g/down/cmd" {
+	if len(subs) != 3 || subs[0] != "sl/v1/s/g/down/cmd" || subs[2] != "sl/v1/s/g/down/ota" {
 		t.Fatalf("subs = %v", subs)
 	}
 	if PlatformSubscription(UpEvent) != "$share/platform/sl/v1/+/+/up/event" {

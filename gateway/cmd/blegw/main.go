@@ -124,6 +124,14 @@ func main() {
 			}
 			m.HandleBatch(b)
 		})
+		c.Subscribe(topics.Build(*tenant, id, topics.DownOTA), 1, func(_ mqtt.Client, msg mqtt.Message) {
+			var b blegw.OTABlock
+			if err := json.Unmarshal(msg.Payload(), &b); err != nil {
+				log.Printf("bad OTA block: %v", err)
+				return
+			}
+			m.HandleOTA(b)
+		})
 	})
 	client := mqtt.NewClient(opts)
 	pub.client = client

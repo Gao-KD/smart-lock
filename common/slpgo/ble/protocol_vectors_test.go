@@ -113,9 +113,9 @@ func TestLockProtocolVectors(t *testing.T) {
 	}
 	eqHex(t, "N9 frame", mustFrame(t, Unicast(slp.FTMacCmd, false, 9, 0x110, oa), kl, vecLock), "0c0009e5b11001000001782e351a77daa66b22848593532b")
 
-	// N10 EVT_OTA CONFIRMED
-	ev := &slp.AppMsg{Cmd: slp.EvtOTA, TLV: []slp.TLV{slp.U32(slp.TLVOTAID, 7), slp.U8(slp.TLVOTAState, slp.OTAConfirmed),
+	// N10 EVT_OTA CONFIRMED (event sequence 57 as MSG_ID)
+	ev := &slp.AppMsg{Cmd: slp.EvtOTA, MsgID: 57, TLV: []slp.TLV{slp.U32(slp.TLVOTAID, 7), slp.U8(slp.TLVOTAState, slp.OTAConfirmed),
 		{Type: slp.TLVFwVer, Value: slp.FwVer(1, 3, 0, 0)}}}
-	eqHex(t, "N10 plain", ev.Encode(), "9600000000000000002804070000002c01051b0401030000")
-	eqHex(t, "N10 sealed", slp.SealUp(ka, vecLock, 31, ev), "1f0000009600000000000000006d5bd21f4b881d9cdee63fe5fda7b42df6de8bc1433868")
+	eqHex(t, "N10 plain", ev.Encode(), "9639000000000000002804070000002c01051b0401030000")
+	eqHex(t, "N10 sealed", slp.SealUp(ka, vecLock, 31, ev), "1f0000009639000000000000006d5bd21f4b881d9cdee63fe5fda7b491a7997ae2bc9741")
 }
