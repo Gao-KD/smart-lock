@@ -27,7 +27,7 @@ type OTABlock struct {
 	OTAID   uint32         `json:"ota_id"`
 	Offset  uint32         `json:"offset"`
 	Size    uint32         `json:"size"` // whole image
-	Data    []byte         `json:"data"` // base64 in JSON, <= 4 KB recommended
+	Data    []byte         `json:"data"` // base64 in JSON, <= 2 KB (nRF52 gateway limit)
 }
 
 // OTAProgress is published on up/ota.

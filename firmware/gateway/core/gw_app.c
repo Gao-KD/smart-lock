@@ -45,7 +45,7 @@ static void pump(gw_app_t *a, uint32_t now)
     uint8_t kind;
     int n = outbox_peek(&a->ob, &kind, body, sizeof(body));
     char t[GW_TOPIC_MAX];
-    if (n < 0 || kind == GW_UP_STATUS || kind > GW_UP_LINK || !gw_app_topic(a, gw_up_topic[kind], t, sizeof(t))) {
+    if (n < 0 || kind == GW_UP_STATUS || kind > GW_UP_OTA || !gw_app_topic(a, gw_up_topic[kind], t, sizeof(t))) {
         outbox_pop(&a->ob); /* cannot be sent: never block the queue */
         a->inflight = -1;
         return;
@@ -76,6 +76,7 @@ static void on_connected(void *ctx)
     uint32_t now = a->mqtt.last_rx_ms;
     if (gw_app_topic(a, "down/gw", t, sizeof(t))) mqtt_subscribe(&a->mqtt, t, 1, now);
     if (gw_app_topic(a, "down/cmd", t, sizeof(t))) mqtt_subscribe(&a->mqtt, t, 1, now);
+    if (gw_app_topic(a, "down/ota", t, sizeof(t))) mqtt_subscribe(&a->mqtt, t, 1, now);
     alog(a, "mqtt: connected");
     gw_publish_status(&a->gw, true);
     a->status_at = now;
@@ -100,6 +101,8 @@ static void on_message(void *ctx, const char *topic, size_t tl, const uint8_t *p
         int r = gw_apply_config(&a->gw, (const char *)p, n, now);
         if (r < 0) alog(a, "down/gw: bad config");
         else if (r > 0 && a->aops.config_save) a->aops.config_save(a->aops.ctx, (const char *)p, n);
+    } else if (topic_is(a, topic, tl, "down/ota")) {
+        if (gw_handle_ota(&a->gw, (const char *)p, n, now) < 0) alog(a, "down/ota: bad block");
     }
 }
 

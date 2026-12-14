@@ -13,6 +13,7 @@
 #include "outbox.h"
 #include "slp/app.h"
 #include "slp/ble.h"
+#include "slp/ops.h"
 #include "slp/crypto_host.h"
 #include "slp/frame.h"
 #include "slp/secure.h"
@@ -547,6 +548,82 @@ static void test_app_mqtt(void)
 }
 
 /* every uplink kind leaves through the outbox (regression: up/link was dropped) */
+
+/* OTA relay: a down/ota block is cut into OTA_DATA frames, the lock's
+ * OTA_ACK moves it on (docs/ble/lock-protocol.md 18.5). */
+static void ota_block_json(char *out, size_t cap, uint64_t lock, uint32_t id, uint32_t off, uint32_t size,
+                           const uint8_t *d, size_t n)
+{
+    char b64[GW_OTA_BLOCK * 2];
+    b64_encode(d, n, b64, sizeof(b64));
+    snprintf(out, cap, "{\"lock_eui\":\"%016llx\",\"ota_id\":%u,\"offset\":%u,\"size\":%u,\"data\":\"%s\"}",
+             (unsigned long long)lock, id, off, size, b64);
+}
+
+static void lock_ota_ack(gw_t *g, int idx, uint32_t id, uint32_t next, uint8_t st, uint32_t now)
+{
+    uint8_t p[8] = {SLB_MAC_OTA_ACK, (uint8_t)id, (uint8_t)(id >> 8), (uint8_t)next, (uint8_t)(next >> 8),
+                    (uint8_t)(next >> 16), (uint8_t)(next >> 24), st};
+    uint8_t fr[SLP_MAX_FRAME_LEN];
+    size_t n = lock_frame(SLP_FT_MAC_CMD, false, 9, p, sizeof(p), fr);
+    gw_on_notify(g, (uint8_t)idx, fr, n, now);
+}
+
+static void test_ota_relay(void)
+{
+    static gw_t g;
+    static char js[4096];
+    setup(&g);
+    gw_add_lock(&g, LOCK1, SLB_ROLE_PRIMARY, K_LINK1, 0);
+    int idx = link_up(&g, 1000);
+    uint8_t img[300];
+    for (unsigned i = 0; i < sizeof(img); i++) img[i] = (uint8_t)(i * 7);
+    const uint32_t id = 0x10007;
+
+    /* not bound / malformed */
+    ota_block_json(js, sizeof(js), LOCK2, id, 0, 300, img, 10);
+    CHECK_EQ(gw_handle_ota(&g, js, strlen(js), 1500), 0);
+    CHECK(find_pub(GW_UP_OTA, "\"state\":\"not_bound\"") >= 0);
+    CHECK_EQ(gw_handle_ota(&g, "{}", 2, 1500), -1);
+
+    int before = fk.nwr;
+    ota_block_json(js, sizeof(js), LOCK1, id, 0, 300, img, sizeof(img));
+    CHECK_EQ(gw_handle_ota(&g, js, strlen(js), 2000), 1);
+    CHECK_EQ(fk.nwr, before + 4); /* 96 + 96 + 96 + 12 */
+    uint32_t off = 0;
+    for (int k = before; k < fk.nwr; k++) {
+        slp_frame_t f;
+        uint8_t buf[SLP_MAX_FRAME_LEN];
+        CHECK_EQ(lock_open(k, &f, buf), SLP_OK);
+        CHECK_EQ(f.type, SLP_FT_MAC_CMD);
+        CHECK(!f.ack_request);
+        CHECK_EQ(f.payload[0], SLB_MAC_OTA_DATA);
+        CHECK_EQ(f.payload[1] | f.payload[2] << 8, 0x0007);
+        CHECK_EQ(slp_le32(f.payload + 3), off);
+        CHECK(!memcmp(f.payload + 7, img + off, f.payload_len - 7));
+        off += (uint32_t)(f.payload_len - 7);
+    }
+    CHECK_EQ(off, 300u);
+
+    /* gap at 96: the gateway goes back and resends from there */
+    before = fk.nwr;
+    lock_ota_ack(&g, idx, id, 96, SLB_OTA_ACK_GAP, 2100);
+    CHECK_EQ(fk.nwr, before + 3);
+    /* silence: after the timeout it resends from the last acknowledged byte */
+    before = fk.nwr;
+    gw_tick(&g, 2100 + GW_OTA_ACK_TIMEOUT_MS + 10);
+    CHECK_EQ(fk.nwr, before + 3);
+    lock_ota_ack(&g, idx, id, 300, SLB_OTA_ACK_DONE, 4500);
+    CHECK(find_pub(GW_UP_OTA, "\"next_offset\":300,\"state\":\"done\"") >= 0);
+
+    /* a second block, then the link drops: link_down with the acked offset */
+    ota_block_json(js, sizeof(js), LOCK1, id, 0, 600, img, sizeof(img));
+    CHECK_EQ(gw_handle_ota(&g, js, strlen(js), 5000), 1);
+    lock_ota_ack(&g, idx, id, 192, SLB_OTA_ACK_OK, 5100);
+    gw_on_disconnected(&g, (uint8_t)idx, 0x08, 5200);
+    CHECK(find_pub(GW_UP_OTA, "\"next_offset\":192,\"state\":\"link_down\"") >= 0);
+}
+
 static void test_app_all_kinds(void)
 {
     static gw_app_t a;
@@ -557,8 +634,8 @@ static void test_app_all_kinds(void)
     gw_app_tcp_opened(&a, 0);
     const uint8_t connack[4] = {0x20, 2, 0, 0};
     CHECK(gw_app_tcp_input(&a, connack, 4, 10));
-    const gw_up_t kinds[] = {GW_UP_ACK, GW_UP_RESULT, GW_UP_EVENT, GW_UP_LINK};
-    for (unsigned k = 0; k < 4; k++) {
+    const gw_up_t kinds[] = {GW_UP_ACK, GW_UP_RESULT, GW_UP_EVENT, GW_UP_LINK, GW_UP_OTA};
+    for (unsigned k = 0; k < 5; k++) {
         tcp_n = 0;
         a.gw.ops.publish(a.gw.ops.pub_ctx, kinds[k], "{}", 2);
         char want[64];
@@ -581,6 +658,7 @@ int main(void)
     RUN(test_retry_and_fail);
     RUN(test_status_json);
     RUN(test_app_mqtt);
+    RUN(test_ota_relay);
     RUN(test_app_all_kinds);
     UNIT_DONE();
 }

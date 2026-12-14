@@ -4,7 +4,7 @@ package console
 // one session per lock.
 //
 //	OTA_BEGIN (K_app) ──▶ lock answers OTA_OFFSET (0, or where it stopped)
-//	down/ota blocks (4 KB) ──▶ gateway cuts them into OTA_DATA, follows OTA_ACK,
+//	down/ota blocks (2 KB) ──▶ gateway cuts them into OTA_DATA, follows OTA_ACK,
 //	                           asks for the next block on up/ota ("need")
 //	up/ota "done" / EVT_OTA RECEIVED ──▶ OTA_APPLY (now or at apply_at)
 //	EVT_OTA CONFIRMED ──▶ done;  ROLLED_BACK / FAILED ──▶ failed
@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	otaBlock      = 4096
+	otaBlock      = 2048 // fits the nRF52 gateway's MQTT_RX_MAX as base64
 	otaMaxImage   = 2 << 20
 	otaMaxRetries = 3
 	otaBusyRetry  = 15 * time.Second
@@ -179,7 +179,7 @@ type otaDown struct {
 	Data    []byte `json:"data"`
 }
 
-// otaSendBlock publishes the 4 KB block at off to the lock's current gateway.
+// otaSendBlock publishes the block at off to the lock's current gateway.
 func (c *Console) otaSendBlock(eui uint64, s *otaSession, off uint32) {
 	c.mu.Lock()
 	gw, _ := c.Reg.Routes.Get(eui)

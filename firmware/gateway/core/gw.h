@@ -45,8 +45,18 @@ extern "C" {
 #define GW_KEY_WRAP    ((slp_key_handle_t)(GW_MAX_LOCKS + 1u))
 #define GW_KEYS        (GW_MAX_LOCKS + 2u)
 
-typedef enum { GW_UP_ACK = 0, GW_UP_RESULT, GW_UP_EVENT, GW_UP_STATUS, GW_UP_LINK } gw_up_t;
+typedef enum { GW_UP_ACK = 0, GW_UP_RESULT, GW_UP_EVENT, GW_UP_STATUS, GW_UP_LINK, GW_UP_OTA } gw_up_t;
 extern const char *const gw_up_topic[]; /* "up/ack" ... */
+
+/* OTA relay (docs/ble/lock-protocol.md 18.5, 25.3): image blocks from
+ * down/ota, at most GW_OTA_SESSIONS locks at once, one block each. */
+#ifndef GW_OTA_SESSIONS
+#define GW_OTA_SESSIONS 2u
+#endif
+#define GW_OTA_BLOCK 2048u          /* largest down/ota block (fits MQTT_RX_MAX as base64) */
+#define GW_OTA_CHUNK 96u            /* OTA_DATA bytes per frame */
+#define GW_OTA_ACK_TIMEOUT_MS 2000u
+#define GW_OTA_RETRIES 5u
 
 typedef struct {
     /* Radio. addr = 6 bytes LSB first + address type. */
@@ -110,6 +120,15 @@ typedef struct {
 } gw_job_t;
 
 typedef struct {
+    bool     used;
+    int8_t   lock; /* slot */
+    uint8_t  retries;
+    uint16_t len;
+    uint32_t id, base, size, acked, sent, deadline;
+    uint8_t  data[GW_OTA_BLOCK];
+} gw_ota_t;
+
+typedef struct {
     uint32_t connects, auth_ok, auth_fail, disconnects, delivered, retries, failed, uplinks, rejected, dropped_cmds;
 } gw_stats_t;
 
@@ -134,6 +153,7 @@ typedef struct {
     bool       grp_key;
     uint64_t   cfg_version;
     gw_stats_t stats;
+    gw_ota_t   ota[GW_OTA_SESSIONS];
 } gw_t;
 
 /* cfg fields left 0 take the protocol defaults. fc_start: first link frame
@@ -151,6 +171,10 @@ int gw_find(const gw_t *g, uint64_t eui); /* slot or -1 */
 int gw_apply_config(gw_t *g, const char *json, size_t n, uint32_t now);
 /* down/cmd (JSON batch). Returns the number of items, -1 if malformed. */
 int gw_handle_batch(gw_t *g, const char *json, size_t n, uint32_t now);
+
+/* down/ota (JSON: lock_eui, ota_id, offset, size, data base64). Returns 1 if
+ * taken, 0 if refused (progress published), -1 if malformed. */
+int gw_handle_ota(gw_t *g, const char *json, size_t n, uint32_t now);
 
 /* Radio events. */
 void gw_on_adv(gw_t *g, const uint8_t addr[7], int8_t rssi, const uint8_t *ad, size_t n, uint32_t now);

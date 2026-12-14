@@ -1350,7 +1350,7 @@ MAC 明文  2107008004000000
 | --- | --- | --- |
 | `down/cmd` | 平台 → 网关 | 指令批次（每条是一把锁的应用密文 + 优先级 + 过期时间） |
 | `down/gw` | 平台 → 网关 | 网关配置（保留消息）：锁名单、角色、包装后的 K_link、K_grp |
-| `down/ota`【新增】 | 平台 → 网关 | OTA 数据块：`{lock_eui, ota_id, offset, data(base64 ≤ 4 KB), size}` |
+| `down/ota`【新增】 | 平台 → 网关 | OTA 数据块：`{lock_eui, ota_id, offset, size, data(base64，≤ 2 KB)}` |
 | `up/ack` | 网关 → 平台 | 指令状态 accepted / retrying / delivered / failed / expired |
 | `up/result`、`up/event` | 网关 → 平台 | 锁的结果、事件（端到端密文原样） |
 | `up/link` | 网关 → 平台 | 锁连接 up / down；**unbound（安装模式广播 + RSSI）** |
@@ -1363,7 +1363,7 @@ MAC 明文  2107008004000000
 
 ### 25.3 OTA 调度
 
-平台对一把锁：OTA_BEGIN → 取回 OTA_OFFSET → 按 4 KB 分块经 `down/ota` 发给网关 → 网关按 18.5 切成 96 字节块推给锁，按 OTA_ACK 推进，并通过 `up/ota` 报告进度、要下一块 → 全部收完（EVT_OTA RECEIVED）后平台下发 OTA_APPLY（可指定凌晨时间）→ 等 EVT_OTA CONFIRMED。每台网关同时最多给 2 把锁传数据，批量升级按楼层分批。
+平台对一把锁（接口见 25.4）：OTA_BEGIN → 取回 OTA_OFFSET → 按 2 KB 分块经 `down/ota` 发给网关 → 网关按 18.5 切成 96 字节块推给锁，按 OTA_ACK 推进，并通过 `up/ota` 报告进度、要下一块 → 全部收完（EVT_OTA RECEIVED）后平台下发 OTA_APPLY（可指定凌晨时间）→ 等 EVT_OTA CONFIRMED。每台网关同时最多给 2 把锁传数据，批量升级按楼层分批。
 
 ### 25.4 平台对每把锁提供的操作
 
@@ -1374,6 +1374,19 @@ MAC 明文  2107008004000000
 | 查询数据 | STATUS / DEV_INFO / CONFIG_GET / CRED_QUERY / READ_LOG / OTA_QUERY |
 | 恢复出厂 | FACTORY_RESET（经网关或手机） |
 | 固件升级 | OTA_BEGIN / OTA_DATA / OTA_APPLY / OTA_ABORT |
+
+平台 HTTP 接口（`platform/internal/console/lockops.go`、`ota.go`）：
+
+| 接口 | 作用 |
+| --- | --- |
+| `POST /api/locks/{lock}/bind` `{primary, backup}` | 经网关下发绑定（不带参数时用楼层布局的主/备网关） |
+| `POST /api/locks/{lock}/query` `{what: status/devinfo/config/creds/ota}` | 查询；结果见 `GET /api/locks/{lock}/device` |
+| `POST /api/locks/{lock}/time-sync` | 校时 |
+| `POST /api/locks/{lock}/factory-reset` `{scope: all/creds/data}` | 恢复出厂（AUTH_NO 自动递增） |
+| `POST /api/locks/{lock}/maint-package` `{ops: [bind, status, devinfo, factory-reset]}` | 给安装 App 的维护令牌 + 封装好的 RELAY_DOWN 报文 |
+| `POST /api/locks/{lock}/maint-upload` `{relay_up: [...]}` | App 上传锁的 RELAY_UP 回执 |
+| `POST /api/ota/images?version=1.3.0` | 上传签名镜像（原始字节） |
+| `POST /api/locks/{lock}/ota` `{image_id, apply_at}` / `GET` / `POST …/ota/abort` | 对单把锁升级、看进度、中止 |
 
 ## 26. 参考代码与变更记录
 
