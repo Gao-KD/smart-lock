@@ -17,6 +17,10 @@
  *   eth                          W5500 wiring check (MISO, manual SPI, 1/4/8 MHz)
  *   ethpin sck|mosi|cs|rst 0|1   hold a pin for a multimeter; ethpin off
  *   reboot
+ * Factory (tools/provision, docs/manufacturing.md), one answer line each:
+ *   info                         info role=gateway fw=<ver> id=<id|-> eui=<16 hex|-> prov=0|1
+ *   devid                        devid <chip ID, 16 hex> addr <BLE address, 12 hex MSB first> type public|random
+ *   kcv                          kcv kwrap=<6 hex>  (AES-128(K_wrap, 0^16)[0..2]; keys are never printed)
  */
 #include "cli.h"
 
@@ -100,6 +104,51 @@ static void show(const prov_t *p)
     LOG(prov_complete(p) ? "provisioning complete" : "provisioning incomplete: id, tenant, eui, kwrap, broker");
 }
 
+#ifndef GW_FW_VERSION
+#define GW_FW_VERSION "1.0.0"
+#endif
+
+static void info(const prov_t *p)
+{
+    char e[17] = "-";
+    if (p->eui) snprintf(e, sizeof(e), "%08lx%08lx", (unsigned long)(p->eui >> 32), (unsigned long)p->eui);
+    LOG("info role=gateway fw=%s id=%s eui=%s prov=%d", GW_FW_VERSION, p->id[0] ? p->id : "-", e,
+        prov_complete(p) ? 1 : 0);
+}
+
+/* The chip's factory ID (FICR DEVICEID) is the gateway EUI; the BLE address
+ * the locks whitelist goes into their binding, so the platform needs both.
+ * Without `bleaddr` the SoftDevice uses its default identity: the random
+ * static address from FICR DEVICEADDR (top two bits set), computed here so
+ * it is known before the BLE stack runs (unprovisioned board). */
+static void devid(const prov_t *p)
+{
+    uint8_t a[6];
+    bool pub = p->ble_addr_set;
+    if (pub) {
+        memcpy(a, p->ble_addr, 6);
+    } else {
+        uint32_t lo = NRF_FICR->DEVICEADDR[0], hi = NRF_FICR->DEVICEADDR[1];
+        for (int i = 0; i < 4; i++) a[i] = (uint8_t)(lo >> (8 * i));
+        a[4] = (uint8_t)hi;
+        a[5] = (uint8_t)((hi >> 8) | 0xC0u);
+    }
+    LOG("devid %08lx%08lx addr %02x%02x%02x%02x%02x%02x type %s", (unsigned long)NRF_FICR->DEVICEID[1],
+        (unsigned long)NRF_FICR->DEVICEID[0], a[5], a[4], a[3], a[2], a[1], a[0], pub ? "public" : "random");
+}
+
+static void kcv(const prov_t *p)
+{
+    static const uint8_t zero[16];
+    uint8_t out[16];
+    if (!memcmp(p->k_wrap, zero, 16)) {
+        LOG("kcv kwrap=-");
+        return;
+    }
+    slp_aes128_encrypt(p->k_wrap, zero, out);
+    LOG("kcv kwrap=%02x%02x%02x", out[0], out[1], out[2]);
+}
+
 static void status(gw_app_t *a)
 {
     if (!a) {
@@ -146,6 +195,9 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
     const char *c = argv[0], *a1 = argv[1], *a2 = argv[2];
     bool ok = true;
     if (!strcmp(c, "show")) show(p);
+    else if (!strcmp(c, "info")) info(p);
+    else if (!strcmp(c, "devid")) devid(p);
+    else if (!strcmp(c, "kcv")) kcv(p);
     else if (!strcmp(c, "status")) status(app);
     else if (!strcmp(c, "eth")) eth_diag();
     else if (!strcmp(c, "ethpin") && a1) ok = eth_pin(a1, a2);
@@ -216,5 +268,5 @@ void cli_exec(const char *line, prov_t *p, gw_app_t *app)
     } else if (!strcmp(c, "flash")) storage_report();
     else if (!strcmp(c, "reboot")) reboot();
     else ok = false;
-    if (!ok) LOG("? %s  (commands: show status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase flash eth ethpin reboot)", c);
+    if (!ok) LOG("? %s  (commands: show info devid kcv status id tenant eui kwrap sim bleaddr dhcp ip broker ntp mqtt maxconns save erase flash eth ethpin reboot)", c);
 }

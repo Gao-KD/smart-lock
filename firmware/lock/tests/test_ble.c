@@ -424,6 +424,157 @@ static void test_node_group_and_rebind(void)
     CHECK_EQ(fk.disconnects, 0);
 }
 
+/* ---------- install mode (factory lock, docs/manufacturing.md) ---------- */
+
+static int grp_calls;
+static uint64_t grp_eui;
+static int f_group_keys(void *c, uint8_t idx, uint64_t eui, const uint8_t *kl, const uint8_t *ka,
+                        slp_key_handle_t *hl, slp_key_handle_t *ha)
+{
+    (void)c;
+    if (!kl) return eui == grp_eui ? (*hl = K_GRP_LINK, *ha = K_GRP_APP, 0) : -1;
+    CHECK_EQ(idx, 0);
+    grp_calls++;
+    grp_eui = eui;
+    slp_host_key_set(K_GRP_LINK, kl);
+    slp_host_key_set(K_GRP_APP, ka);
+    *hl = K_GRP_LINK;
+    *ha = K_GRP_APP;
+    return 0;
+}
+static const ble_node_ops_t ops_install = { .send = f_send, .adv = f_adv, .disconnect = f_disc,
+                                            .conn_params = f_params, .persist_binding = f_bind,
+                                            .group_keys = f_group_keys };
+
+static void gw_send_src(uint64_t src, uint64_t nonce_eui, slp_key_handle_t k, const uint8_t *pl, size_t plen,
+                        uint32_t now)
+{
+    slp_frame_t f = { .type = SLP_FT_MAC_CMD, .security = true, .seq = (uint8_t)++gw_seq, .pan_id = SLB_PAN,
+                      .dst_mode = SLP_ADDR_NONE, .src_mode = src ? SLP_ADDR_LONG : SLP_ADDR_NONE, .src = src,
+                      .frame_counter = ++gw_fc, .key_id = SLP_KEY_LINK, .payload = pl, .payload_len = plen };
+    uint8_t buf[SLP_MAX_FRAME_LEN];
+    size_t n;
+    CHECK_EQ(slp_frame_encode_secure(k, nonce_eui, &f, buf, sizeof(buf), &n), SLP_OK);
+    ble_node_on_rx(&node, buf, n, now);
+}
+
+static void install_setup(void)
+{
+    static const uint8_t kl[] = "link-key-0123456", ka[] = "app--key-0123456";
+    hal_host_reset();
+    slp_host_key_set(K_LINK, kl);
+    slp_host_key_set(K_APP, ka);
+    slp_host_key_set(K_GRP_LINK, (const uint8_t *)"0000000000000000");
+    slp_host_key_set(K_GRP_APP, (const uint8_t *)"0000000000000000");
+    slp_host_key_set(HAL_HOST_APP_KEY, ka);
+    memset(&fk, 0, sizeof(fk));
+    grp_calls = 0;
+    grp_eui = 0;
+    lock_app_init(&app);
+    ble_node_init(&node, &ops_install, NULL, LOCK_EUI, &app, K_LINK, K_APP, 42, 0);
+    ble_node_bind(&node, NULL, 0, 0); /* factory: nothing bound */
+}
+
+static void test_node_install_mode(void)
+{
+    install_setup();
+    /* unbound: advertises for anyone, flagged UNBOUND, still MAC'd with K_link */
+    CHECK_EQ(node.link.state, BLE_LS_UNBOUND);
+    CHECK_EQ(fk.adv_ms, SLB_ADV_INSTALL_MS);
+    CHECK(fk.adv_allow & SLB_ALLOW_PHONE);
+    slb_adv_t a;
+    CHECK_EQ(slb_adv_parse(fk.adv, SLB_ADV_LEN, &a), SLP_OK);
+    CHECK(a.flags & SLB_ADV_F_UNBOUND);
+    CHECK_EQ(slb_adv_verify(K_LINK, &a), SLP_OK);
+    /* after the install window: slower, a keypad touch speeds it up again */
+    ble_node_tick(&node, SLB_INSTALL_WINDOW_MS + 10);
+    CHECK_EQ(fk.adv_ms, SLB_ADV_INSTALL_IDLE_MS);
+    ble_node_phone_wake(&node, SLB_INSTALL_WINDOW_MS + 20);
+    CHECK_EQ(fk.adv_ms, SLB_ADV_INSTALL_MS);
+
+    /* a stranger connects and never authenticates: dropped after 2 s */
+    uint32_t t = SLB_INSTALL_WINDOW_MS + 100;
+    fk.nframes = 0;
+    CHECK_EQ(ble_node_on_connect(&node, ADDRX, t), BLE_CONN_GATEWAY);
+    CHECK_EQ(fk.nframes, 1); /* AUTH_REQ */
+    ble_node_tick(&node, t + SLB_AUTH_TIMEOUT_MS + 1);
+    CHECK_EQ(fk.disconnects, 1);
+    ble_node_on_disconnect(&node, t + SLB_AUTH_TIMEOUT_MS + 2);
+    CHECK_EQ(node.link.state, BLE_LS_UNBOUND);
+    CHECK(fk.adv_ms != 0);
+
+    /* the platform's gateway: AUTH_RSP names it (SRC = LONG) */
+    t += 10000;
+    fk.nframes = 0;
+    ble_node_on_connect(&node, ADDRX, t);
+    uint8_t buf[SLP_MAX_FRAME_LEN];
+    slp_frame_t f;
+    CHECK_EQ(gw_open(0, &f, buf), SLP_OK);
+    uint8_t rsp[SLB_AUTH_RSP_LEN] = { SLB_MAC_AUTH_RSP };
+    memcpy(rsp + 1, f.payload + 1, 8);
+    rsp[9] = 0x00; rsp[10] = 0x10; rsp[11] = 0x5E; rsp[12] = 0x66;
+    rsp[13] = SLB_ROLE_PRIMARY;
+    fk.nframes = 0;
+    gw_send_src(0, GW1_EUI, K_LINK, rsp, sizeof(rsp), t + 5); /* unnamed: cannot be checked */
+    CHECK(!ble_node_ready(&node));
+    gw_send_src(GW1_EUI, GW1_EUI, K_APP, rsp, sizeof(rsp), t + 6); /* without K_link */
+    CHECK(!ble_node_ready(&node));
+    gw_send_src(GW1_EUI, GW2_EUI, K_LINK, rsp, sizeof(rsp), t + 7); /* names another gateway */
+    CHECK(!ble_node_ready(&node));
+    CHECK_EQ(node.mic_fail, 3u);
+    gw_send_src(GW1_EUI, GW1_EUI, K_LINK, rsp, sizeof(rsp), t + 8);
+    CHECK(ble_node_ready(&node));
+    CHECK_EQ(node.link.gw[0].eui, GW1_EUI);
+    CHECK_EQ(node.link.ngw, 0); /* still unbound until the platform's CONFIG */
+    uint8_t seq;
+    CHECK_EQ(uplink_cmd(0, &seq, NULL, NULL, NULL), SLP_EVT_HEARTBEAT);
+    gw_ack(seq, t + 20);
+
+    /* platform: binding (this gateway primary, another backup) + this
+     * gateway's group keys in one CONFIG */
+    uint8_t m[SLP_MAX_FRAME_LEN];
+    slp_app_writer_t w;
+    slp_app_hdr_t ch = { .cmd = SLP_CMD_CONFIG, .msg_id = 9100 };
+    slp_app_begin(&w, m, sizeof(m), &ch);
+    uint8_t e[40];
+    for (int i = 0; i < 8; i++) e[i] = (uint8_t)(GW1_EUI >> (8 * i));
+    memcpy(e + 8, ADDRX, 6);
+    e[14] = SLB_ROLE_PRIMARY;
+    slp_app_put(&w, SLP_TLV_CFG_BLE_GW, e, 15);
+    for (int i = 0; i < 8; i++) e[i] = (uint8_t)(GW2_EUI >> (8 * i));
+    memcpy(e + 8, ADDR2, 6);
+    e[14] = SLB_ROLE_BACKUP;
+    slp_app_put(&w, SLP_TLV_CFG_BLE_GW, e, 15);
+    static const uint8_t kgl[] = "grp-link-0123456", kga[] = "grp-app--0123456";
+    for (int i = 0; i < 8; i++) e[i] = (uint8_t)(GW1_EUI >> (8 * i));
+    memcpy(e + 8, kgl, 16);
+    memcpy(e + 24, kga, 16);
+    slp_app_put(&w, SLP_TLV_CFG_BLE_GRP, e, 40);
+    size_t sl;
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m, w.len, sizeof(m), &sl), SLP_OK);
+    CHECK(sl + 11 + SLP_LINK_MIC_LEN <= SLP_MAX_FRAME_LEN); /* fits one frame */
+    fk.nframes = 0;
+    gw_send(SLP_FT_DATA, true, 0x50, SLP_ADDR_NONE, 0, K_LINK, m, sl, t + 100);
+    CHECK_EQ(fk.nbound, 2);
+    CHECK_EQ(node.link.ngw, 2);
+    CHECK(ble_node_ready(&node)); /* this gateway stays: it is in the binding */
+    CHECK_EQ(fk.disconnects, 1);
+    CHECK_EQ(grp_calls, 1);
+
+    /* group keys work: broadcast lockdown */
+    slp_app_hdr_t h = { .cmd = SLP_CMD_LOCKDOWN, .msg_id = 9101 };
+    slp_app_begin(&w, m, sizeof(m), &h);
+    slp_app_seal_down(K_GRP_APP, GW1_EUI, m, w.len, sizeof(m), &sl);
+    gw_send(SLP_FT_DATA, true, 0x51, SLP_ADDR_SHORT, SLP_SHORT_BROADCAST, K_GRP_LINK, m, sl, t + 200);
+    CHECK_EQ(app.core.state, LOCK_ST_LOCKDOWN);
+
+    /* bound now: after a disconnect only the whitelisted gateways */
+    ble_node_on_disconnect(&node, t + 300);
+    CHECK_EQ(node.link.state, BLE_LS_ADV);
+    CHECK(!(fk.adv_allow & SLB_ALLOW_PHONE));
+    CHECK_EQ(ble_node_on_connect(&node, ADDR1, t + 310), BLE_CONN_REJECT);
+}
+
 static void test_node_auth_failures(void)
 {
     node_setup();
@@ -650,6 +801,7 @@ int main(void)
     RUN(test_node_offline_card_and_reconnect);
     RUN(test_node_group_and_rebind);
     RUN(test_node_auth_failures);
+    RUN(test_node_install_mode);
     RUN(test_node_phone_key);
     RUN(test_node_phone_offline);
     RUN(test_phone_vector);

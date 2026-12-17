@@ -20,7 +20,7 @@ typedef uint32_t ret_code_t;
 typedef struct { uint32_t line_num; uint8_t const *p_file_name; uint32_t err_code; } error_info_t;
 
 /* nrf.h */
-typedef struct { volatile uint32_t DEVICEADDR[2]; } NRF_FICR_Type;
+typedef struct { volatile uint32_t DEVICEID[2]; volatile uint32_t DEVICEADDR[2]; } NRF_FICR_Type;
 typedef struct { volatile uint32_t PRESCALER, TASKS_START, COUNTER; } NRF_RTC_Type;
 extern NRF_FICR_Type *NRF_FICR;
 extern NRF_RTC_Type *NRF_RTC2;

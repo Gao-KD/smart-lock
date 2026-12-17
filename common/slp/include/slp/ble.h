@@ -83,7 +83,7 @@ enum {
 #define SLB_ADV_F_ALARM    0x02u /* an alarm is waiting to be reported */
 #define SLB_ADV_F_LOW_BATT 0x04u
 #define SLB_ADV_F_RETURN   0x08u /* lock left a backup to return to its primary */
-#define SLB_ADV_F_UNBOUND  0x10u /* factory state, waiting for the installer app */
+#define SLB_ADV_F_UNBOUND  0x10u /* factory state: install mode, see below */
 #define SLB_ADV_F_PHONE    0x20u /* someone touched the keypad: a phone key may connect now */
 
 typedef struct {
@@ -162,6 +162,20 @@ int slb_phone_result_mac(slp_key_handle_t k_ph, uint64_t eui, uint8_t result,
 #define SLB_PHONE_ADV_MS       200u     /* advertising interval in that window */
 #define SLB_PHONE_TIMEOUT_MS   10000u   /* phone connected without a valid OPEN */
 #define SLB_PHONE_LINGER_MS    1000u    /* after the RESULT, before the lock drops the phone */
+
+/* ---- install mode (docs/manufacturing.md) ----
+ * A lock with no gateway bound advertises with SLB_ADV_F_UNBOUND and no
+ * filter accept list. Gateways report what they hear (up/link "unbound",
+ * with RSSI) so the platform can pick the lock's primary and backup. A
+ * gateway the platform has put the lock on (its down/gw list carries the
+ * lock's K_link) connects; its AUTH_RSP carries the gateway EUI as the SLP
+ * source address (SRC = LONG), so the lock can check the MIC without knowing
+ * the gateway beforehand. Only a gateway holding this lock's K_link passes.
+ * The platform then sends the binding (CFG_BLE_GW) and the gateways' group
+ * keys (CFG_BLE_GRP) end to end under K_app. */
+#define SLB_ADV_INSTALL_MS     1000u    /* unbound: advertising interval while the window is open */
+#define SLB_ADV_INSTALL_IDLE_MS 5000u   /* unbound, window closed */
+#define SLB_INSTALL_WINDOW_MS  1800000u /* after boot or a keypad touch */
 
 #ifdef __cplusplus
 }

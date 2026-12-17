@@ -455,3 +455,48 @@ func TestSetLocks(t *testing.T) {
 		t.Fatal("lock with a wrong key authenticated")
 	}
 }
+
+// Install mode (docs/manufacturing.md): an unbound lock is reported with its
+// RSSI whether or not it is on the list; a listed one is connected even as
+// backup, and the AUTH_RSP names the gateway so the lock can verify it.
+func TestUnboundLock(t *testing.T) {
+	a, pub, euis := setup(t, 1, ble.RoleBackup, 30)
+	stranger := newFakeLock(simnet.LockEUI(1, 9, 9))
+	stranger.flags = ble.FlagUnbound
+	a.locks[stranger.eui] = stranger
+	a.locks[euis[0]].flags = ble.FlagUnbound
+	a.advertise()
+	a.run(10, 50*time.Millisecond)
+	if !a.m.Ready(euis[0]) {
+		t.Fatal("unbound listed lock not connected")
+	}
+	if a.m.Ready(stranger.eui) {
+		t.Fatal("unlisted lock connected")
+	}
+	if pub.links("unbound") != 2 {
+		t.Fatalf("unbound reports %d", pub.links("unbound"))
+	}
+	a.advertise()
+	a.run(1, time.Second)
+	if pub.links("unbound") != 2 {
+		t.Fatal("unbound report not rate-limited")
+	}
+	a.now = a.now.Add(UnboundReportEvery)
+	a.advertise()
+	a.run(1, time.Second)
+	if pub.links("unbound") != 3 {
+		t.Fatalf("stranger not reported again: %d", pub.links("unbound"))
+	}
+}
+
+func TestAuthRspNamesGateway(t *testing.T) {
+	f := ble.Named(ble.Unicast(slp.FTMacCmd, false, 1, 5, ble.AuthRsp(make([]byte, 8), 1, ble.RolePrimary)), gwEUI)
+	b, err := f.EncodeSecure(simnet.Key(simnet.TagLink, 1), gwEUI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _, err := slp.Decode(b)
+	if err != nil || g.SrcMode != slp.AddrLong || g.Src != gwEUI {
+		t.Fatalf("%+v %v", g, err)
+	}
+}

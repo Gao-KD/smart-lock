@@ -81,7 +81,7 @@ static bool phone_window(const ble_node_t *n, uint32_t now)
  * after a keypad touch, also while the gateway link is up. */
 static void send_adv(ble_node_t *n, uint32_t now)
 {
-    bool gw = n->link.state == BLE_LS_ADV && n->link.adv_ms != 0;
+    bool gw = (n->link.state == BLE_LS_ADV || n->link.state == BLE_LS_UNBOUND) && n->link.adv_ms != 0;
     bool ph = phone_window(n, now);
     n->adv_phone = ph;
     if (!gw && !ph) {
@@ -273,7 +273,8 @@ static void fill_random(ble_node_t *n, uint8_t *out, size_t len, uint32_t now)
 
 ble_conn_kind_t ble_node_on_connect(ble_node_t *n, const uint8_t addr[6], uint32_t now)
 {
-    if (is_gateway(n, addr)) {
+    bool install = n->link.state == BLE_LS_UNBOUND && n->link.adv_ms != 0;
+    if (install || is_gateway(n, addr)) {
         uint8_t ch[SLB_CHALLENGE_LEN];
         fill_random(n, ch, sizeof(ch), now);
         unsigned act = ble_link_on_connect(&n->link, addr, now, ch);
@@ -306,11 +307,15 @@ ble_conn_kind_t ble_node_on_connect(ble_node_t *n, const uint8_t addr[6], uint32
 
 void ble_node_phone_wake(ble_node_t *n, uint32_t now)
 {
+    bool unbound_adv = ble_link_install_wake(&n->link, now) != 0; /* install mode: fast again */
     if (!n->ops->phone_send) {
+        if (unbound_adv) {
+            send_adv(n, now);
+        }
         return;
     }
     n->phone_until = now + SLB_PHONE_WINDOW_MS;
-    if (n->phone == BLE_PH_NONE) {
+    if (n->phone == BLE_PH_NONE || unbound_adv) {
         send_adv(n, now);
     }
 }
@@ -372,8 +377,17 @@ void ble_node_on_disconnect(ble_node_t *n, uint32_t now)
     apply(n, ble_link_on_disconnect(&n->link, now), now);
 }
 
-/* CONFIG with CFG_BLE_GW entries: new binding, authenticated end to end by
- * the platform (K_app). */
+static void install_group_keys(ble_node_t *n, uint8_t idx, uint64_t gw_eui, const uint8_t *kl, const uint8_t *ka)
+{
+    slp_key_handle_t hl, ha;
+    if (n->ops->group_keys && n->ops->group_keys(n->ctx, idx, gw_eui, kl, ka, &hl, &ha) == 0) {
+        ble_node_set_group_keys(n, idx, hl, ha);
+        slp_replay_reset(&n->grp_rx[idx]);
+    }
+}
+
+/* CONFIG with CFG_BLE_GW entries: new binding; CFG_BLE_GRP: group keys of a
+ * bound gateway. Both authenticated end to end by the platform (K_app). */
 static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32_t now)
 {
     slp_app_reader_t r;
@@ -381,6 +395,7 @@ static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32
     if (slp_app_parse(&r, msg, len, &h) != SLP_OK || h.cmd != SLP_CMD_CONFIG) {
         return;
     }
+    slp_app_reader_t r2 = r;
     ble_gw_t gws[SLB_MAX_GW];
     uint8_t cnt = 0, type, l;
     const uint8_t *v;
@@ -396,14 +411,32 @@ static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32
         memcpy(g->addr, v + 8, 6);
         g->role = v[14];
     }
-    if (cnt == 0) {
-        return;
+    if (cnt > 0) {
+        if (n->ops->persist_binding) {
+            n->ops->persist_binding(n->ctx, gws, cnt);
+        }
+        nlog(n, "gateway binding replaced by platform CONFIG");
+        ble_node_bind(n, gws, cnt, now);
+        for (uint8_t i = 0; i < cnt; i++) {
+            install_group_keys(n, i, gws[i].eui, NULL, NULL); /* stored ones follow their gateway */
+        }
     }
-    if (n->ops->persist_binding) {
-        n->ops->persist_binding(n->ctx, gws, cnt);
+    /* group keys after the binding they refer to (same message or later) */
+    while (slp_app_next(&r2, &type, &v, &l) == 1) {
+        if (type != SLP_TLV_CFG_BLE_GRP || l != 40) {
+            continue;
+        }
+        uint64_t ge = 0;
+        for (int i = 0; i < 8; i++) {
+            ge |= (uint64_t)v[i] << (8 * i);
+        }
+        for (uint8_t i = 0; i < n->link.ngw; i++) {
+            if (n->link.gw[i].eui == ge) {
+                install_group_keys(n, i, ge, v + 8, v + 24);
+                nlog(n, "group keys of a bound gateway set by platform CONFIG");
+            }
+        }
     }
-    nlog(n, "gateway binding replaced by platform CONFIG");
-    ble_node_bind(n, gws, cnt, now);
 }
 
 static void on_data(ble_node_t *n, uint8_t *buf, slp_frame_t *f, int idx, uint32_t now)
@@ -468,7 +501,19 @@ void ble_node_on_rx(ble_node_t *n, const uint8_t *frame, size_t len, uint32_t no
         }
         return;
     }
-    if (f.dst_mode != SLP_ADDR_NONE || slp_frame_open_secure(n->k_link, peer->eui, buf, &f) != SLP_OK) {
+    /* Install mode: the provisional gateway names itself in the AUTH_RSP
+     * (SRC = LONG); the MIC under this lock's K_link proves the platform put
+     * this lock on that gateway. */
+    uint64_t peer_e = peer->eui;
+    bool naming = n->link.install && peer_e == 0;
+    if (naming) {
+        if (f.src_mode != SLP_ADDR_LONG || f.src == 0) {
+            n->mic_fail++;
+            return;
+        }
+        peer_e = f.src;
+    }
+    if (f.dst_mode != SLP_ADDR_NONE || slp_frame_open_secure(n->k_link, peer_e, buf, &f) != SLP_OK) {
         n->mic_fail++;
         return;
     }
@@ -493,6 +538,10 @@ void ble_node_on_rx(ble_node_t *n, const uint8_t *frame, size_t len, uint32_t no
         if (f.payload_len >= SLB_AUTH_RSP_LEN && n->link.state == BLE_LS_CONNECTED &&
             memcmp(f.payload + 1, n->link.challenge, SLB_CHALLENGE_LEN) == 0) {
             lock_app_time_sync(n->app, slp_le32(f.payload + 9));
+            if (naming) {
+                ble_link_install_peer(&n->link, peer_e);
+                nlog(n, "install mode: gateway authenticated, waiting for the binding");
+            }
             apply(n, ble_link_on_auth_ok(&n->link, now), now);
         } else {
             nlog(n, "AUTH_RSP with a wrong challenge: ignored");

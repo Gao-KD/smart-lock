@@ -47,6 +47,13 @@ typedef struct {
     void (*persist_txctr)(void *ctx, uint32_t value);
     /* Store the gateway binding (NVM). Optional. */
     void (*persist_binding)(void *ctx, const ble_gw_t *gws, uint8_t n);
+    /* Group keys of the gateway bound at index idx. With k_link/k_app: new
+     * keys from the platform (CFG_BLE_GRP), store them durably by gateway
+     * EUI. With NULL: the binding changed, install what is stored for that
+     * EUI. Returns 0 and the key handles to use, or -1 (nothing stored).
+     * Optional: without it group keys come only from the port at boot. */
+    int (*group_keys)(void *ctx, uint8_t idx, uint64_t gw_eui, const uint8_t *k_link, const uint8_t *k_app,
+                      slp_key_handle_t *h_link, slp_key_handle_t *h_app);
     /* Diagnostics. Optional. */
     void (*log)(void *ctx, const char *msg);
     /* Phone key (second central, PHONE_TX notify / drop that link only).
@@ -90,7 +97,8 @@ void ble_node_init(ble_node_t *n, const ble_node_ops_t *ops, void *ctx, uint64_t
 void ble_node_set_group_keys(ble_node_t *n, uint8_t idx, slp_key_handle_t k_grp_link,
                              slp_key_handle_t k_grp_app);
 
-/* Binding from the factory / installer, or restored from NVM at boot. */
+/* Binding from the factory / installer, or restored from NVM at boot.
+ * count 0: not bound yet, install mode (docs/manufacturing.md). */
 void ble_node_bind(ble_node_t *n, const ble_gw_t *gws, uint8_t count, uint32_t now);
 
 /* BLE stack events. A central connected: a bound gateway goes to the link

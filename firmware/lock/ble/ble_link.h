@@ -7,6 +7,8 @@
  * stack. Design: docs/ble/protocol.md, section 4.
  *
  *   UNBOUND --bind--> ADV --connect(whitelisted, role allowed)--> CONNECTED
+ *   UNBOUND (install mode) --connect(anyone)--> CONNECTED, peer EUI unknown
+ *     until the AUTH_RSP names it (ble_link_install_peer); 2 s to prove K_link
  *   CONNECTED --AUTH_RSP ok--> READY        CONNECTED --2 s--> disconnect
  *   READY/CONNECTED --supervision timeout / release--> ADV
  *
@@ -36,7 +38,7 @@ typedef struct {
 } ble_gw_t;
 
 typedef enum {
-    BLE_LS_UNBOUND = 0, /* no gateway bound: not advertising for gateways */
+    BLE_LS_UNBOUND = 0, /* no gateway bound: install mode (advertising, no filter) */
     BLE_LS_ADV,         /* disconnected, advertising */
     BLE_LS_CONNECTED,   /* link up, waiting for the gateway's AUTH_RSP */
     BLE_LS_READY        /* authenticated: frames flow */
@@ -65,6 +67,8 @@ typedef struct {
     bool             ever_ready;
     bool             lost;            /* was ready, not ready again yet */
     bool             low_batt;
+    bool             install;         /* connected in install mode: gw[0] is provisional */
+    uint32_t         install_until;   /* fast install advertising until */
     uint8_t          challenge[SLB_CHALLENGE_LEN];
     /* requested connection parameters */
     uint16_t         conn_interval_ms;
@@ -79,6 +83,13 @@ void ble_link_init(ble_link_t *l);
 /* Replaces the bound gateways (factory binding or CFG_BLE_GW). Drops a
  * connection to a gateway that is no longer bound. */
 unsigned ble_link_bind(ble_link_t *l, const ble_gw_t *gws, uint8_t n, uint32_t now);
+
+/* Install mode: the AUTH_RSP of the provisional gateway named its EUI. */
+void ble_link_install_peer(ble_link_t *l, uint64_t gw_eui);
+
+/* Keypad touch / boot: unbound locks advertise fast again for
+ * SLB_INSTALL_WINDOW_MS. */
+unsigned ble_link_install_wake(ble_link_t *l, uint32_t now);
 
 /* A central connected. challenge is fresh randomness for AUTH_REQ. */
 unsigned ble_link_on_connect(ble_link_t *l, const uint8_t addr[6], uint32_t now,

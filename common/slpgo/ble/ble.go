@@ -67,6 +67,27 @@ const (
 // TLVCfgBLEGateway is SLP_TLV_CFG_BLE_GW: gateway EUI u64 | addr 6 | role.
 const TLVCfgBLEGateway = 0x50
 
+// TLVCfgBLEGroup is SLP_TLV_CFG_BLE_GRP: gateway EUI u64 | K_grp link 16 |
+// K_grp app 16, the group keys of one bound gateway (install mode,
+// docs/manufacturing.md). Only inside a K_app-sealed CONFIG.
+const TLVCfgBLEGroup = 0x51
+
+// BindingTLV is one CFG_BLE_GW entry (addr LSB first, as on air).
+func BindingTLV(gwEUI uint64, addr [6]byte, role uint8) []byte {
+	v := binary.LittleEndian.AppendUint64(nil, gwEUI)
+	v = append(v, addr[:]...)
+	v = append(v, role)
+	return append([]byte{TLVCfgBLEGateway, byte(len(v))}, v...)
+}
+
+// GroupTLV is one CFG_BLE_GRP entry.
+func GroupTLV(gwEUI uint64, grpLink, grpApp []byte) []byte {
+	v := binary.LittleEndian.AppendUint64(nil, gwEUI)
+	v = append(v, grpLink[:16]...)
+	v = append(v, grpApp[:16]...)
+	return append([]byte{TLVCfgBLEGroup, byte(len(v))}, v...)
+}
+
 // Timing (docs/ble/protocol.md section 4).
 const (
 	ConnInterval     = 100 * time.Millisecond
@@ -183,6 +204,13 @@ func GatewayTLV(gwEUI uint64, addr [6]byte, role uint8) slp.TLV {
 func Unicast(typ uint8, ack bool, seq uint8, fc uint32, payload []byte) *slp.Frame {
 	return &slp.Frame{Type: typ, Security: true, AckRequest: ack, Seq: seq, PAN: PAN,
 		DstMode: slp.AddrNone, SrcMode: slp.AddrNone, FrameCounter: fc, KeyID: slp.KeyLink, Payload: payload}
+}
+
+// Named is Unicast with the sender's EUI as source address (SRC = LONG):
+// the AUTH_RSP, so a lock in install mode learns which gateway it is.
+func Named(f *slp.Frame, eui uint64) *slp.Frame {
+	f.SrcMode, f.Src = slp.AddrLong, eui
+	return f
 }
 
 // Group returns a group SLP frame (K_grp) for a BLE link.

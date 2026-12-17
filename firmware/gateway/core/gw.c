@@ -215,8 +215,8 @@ static void fail(gw_t *g, int c, const char *reason)
 
 static uint32_t next_fc(gw_t *g) { return ++g->fc; }
 
-static int write_frame(gw_t *g, uint8_t idx, uint8_t type, bool ack_req, uint8_t seq, bool group, uint16_t dst,
-                       const uint8_t *p, size_t n)
+static int write_frame_src(gw_t *g, uint8_t idx, uint8_t type, bool ack_req, uint8_t seq, bool group, uint16_t dst,
+                           const uint8_t *p, size_t n, bool name_self)
 {
     slp_frame_t f;
     memset(&f, 0, sizeof(f));
@@ -227,7 +227,9 @@ static int write_frame(gw_t *g, uint8_t idx, uint8_t type, bool ack_req, uint8_t
     f.pan_id = SLB_PAN;
     f.dst_mode = group ? SLP_ADDR_SHORT : SLP_ADDR_NONE;
     f.dst = dst;
-    f.src_mode = SLP_ADDR_NONE;
+    /* AUTH_RSP names the gateway (install mode: the lock does not know it) */
+    f.src_mode = name_self ? SLP_ADDR_LONG : SLP_ADDR_NONE;
+    f.src = name_self ? g->cfg.eui : 0;
     f.frame_counter = next_fc(g);
     f.key_id = group ? SLP_KEY_GRP : SLP_KEY_LINK;
     f.payload = p;
@@ -238,6 +240,12 @@ static int write_frame(gw_t *g, uint8_t idx, uint8_t type, bool ack_req, uint8_t
         return -1;
     }
     return g->ops.write(g->ops.ctx, idx, g->locks[idx].eui, buf, len);
+}
+
+static int write_frame(gw_t *g, uint8_t idx, uint8_t type, bool ack_req, uint8_t seq, bool group, uint16_t dst,
+                       const uint8_t *p, size_t n)
+{
+    return write_frame_src(g, idx, type, ack_req, seq, group, dst, p, n, false);
 }
 
 static void send_cmd(gw_t *g, uint8_t idx, int c, uint32_t now)
@@ -284,7 +292,8 @@ static bool eligible(const gw_t *g, const gw_lock_t *l, uint32_t now)
     if (l->st != GW_IDLE || !l->adv_seen || now - l->adv_at > 3000u || !after(now, l->retry_at) || !l->has_addr) {
         return false;
     }
-    return l->role == SLB_ROLE_PRIMARY || (l->adv_flags & SLB_ADV_F_ANY);
+    /* an unbound lock (install mode) takes whichever listed gateway comes */
+    return l->role == SLB_ROLE_PRIMARY || (l->adv_flags & (SLB_ADV_F_ANY | SLB_ADV_F_UNBOUND));
 }
 
 static void try_connect(gw_t *g, uint32_t now)
@@ -350,10 +359,40 @@ static void on_link_lost(gw_t *g, uint8_t idx, uint8_t reason, uint32_t now)
     }
 }
 
+/* Install mode: tell the platform which unbound locks this gateway hears and
+ * how well, so it can choose primary and backup. Unverified (the gateway may
+ * not hold the lock's K_link): only a hint; binding still needs K_link. */
+static void report_unbound(gw_t *g, uint64_t eui, int8_t rssi, uint32_t now)
+{
+    gw_seen_t *slot = &g->seen[0];
+    for (unsigned k = 0; k < GW_UNBOUND_SEEN; k++) {
+        gw_seen_t *s = &g->seen[k];
+        if (s->eui == eui) {
+            if (now - s->at < GW_UNBOUND_REPORT_MS) return;
+            slot = s;
+            break;
+        }
+        if (now - s->at > now - slot->at || !s->eui) slot = s; /* oldest or free */
+    }
+    slot->eui = eui;
+    slot->at = now;
+    char b[160];
+    jw_t w;
+    jw_init(&w, b, sizeof(b));
+    jw_obj_begin(&w);
+    jw_hex64(&w, "lock_eui", eui);
+    jw_str(&w, "state", "unbound");
+    jw_int(&w, "rssi", rssi);
+    jw_int(&w, "at_ms", unix_ms(g));
+    jw_obj_end(&w);
+    pub(g, GW_UP_LINK, &w);
+}
+
 void gw_on_adv(gw_t *g, const uint8_t addr[7], int8_t rssi, const uint8_t *ad, size_t n, uint32_t now)
 {
     slb_adv_t a;
     if (slb_adv_parse(ad, n, &a) != SLP_OK) return;
+    if (a.flags & SLB_ADV_F_UNBOUND) report_unbound(g, a.eui, rssi, now);
     int i = gw_find(g, a.eui);
     if (i == NONE) return;
     gw_lock_t *l = &g->locks[i];
@@ -436,14 +475,15 @@ void gw_on_notify(gw_t *g, uint8_t idx, const uint8_t *frame, size_t n, uint32_t
             rsp[11] = (uint8_t)(unix_s >> 16);
             rsp[12] = (uint8_t)(unix_s >> 24);
             rsp[13] = l->role;
-            if (write_frame(g, idx, SLP_FT_MAC_CMD, false, ++g->seq, false, 0, rsp, sizeof(rsp)) < 0) return;
+            if (write_frame_src(g, idx, SLP_FT_MAC_CMD, false, ++g->seq, false, 0, rsp, sizeof(rsp), true) < 0) return;
             l->st = GW_READY;
             l->since = now;
             l->low_batt = (flags & SLB_ADV_F_LOW_BATT) || (l->adv_flags & SLB_ADV_F_LOW_BATT);
             g->stats.auth_ok++;
             char why[40];
-            snprintf(why, sizeof(why), "%s%s", reason == SLB_AUTH_RECONNECT ? "reconnect" : "boot",
-                     (flags & SLB_ADV_F_ALARM) ? ", alarm pending" : "");
+            snprintf(why, sizeof(why), "%s%s%s", reason == SLB_AUTH_RECONNECT ? "reconnect" : "boot",
+                     (flags & SLB_ADV_F_ALARM) ? ", alarm pending" : "",
+                     (l->adv_flags & SLB_ADV_F_UNBOUND) ? ", unbound" : "");
             link_msg(g, l, "up", why);
             pump(g, idx, now);
         }

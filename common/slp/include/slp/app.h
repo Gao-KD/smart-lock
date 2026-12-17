@@ -83,7 +83,11 @@ typedef enum {
     /* BLE edition (docs/ble/protocol.md): one entry per bound gateway,
      * gateway EUI u64 | BLE address 6 bytes (LE) | role u8 (SLB_ROLE_*).
      * A CONFIG carrying one or more of these replaces the lock's binding. */
-    SLP_TLV_CFG_BLE_GW       = 0x50
+    SLP_TLV_CFG_BLE_GW       = 0x50,
+    /* Group keys of one bound gateway: gateway EUI u64 | K_grp link 16 |
+     * K_grp app 16 (40 bytes). Only inside K_app-sealed CONFIG; applies to
+     * the binding entry with that EUI (send the binding first). */
+    SLP_TLV_CFG_BLE_GRP      = 0x51
 } slp_tlv_type_t;
 
 typedef enum {
