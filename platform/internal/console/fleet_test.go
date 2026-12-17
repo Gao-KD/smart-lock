@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -148,6 +150,65 @@ func TestFleetInstallFlow(t *testing.T) {
 	last := pub.batches[len(pub.batches)-1]
 	if _, err := slp.OpenDown(kApp, lock, last.Items[0].AppPayload); err != nil || last.Gateway != g1 {
 		t.Fatalf("unlock: %v via %s", err, last.Gateway)
+	}
+
+	// lock ops on a fleet lock (docs/ble/lock-protocol.md 17, 25.4)
+	srv := httptest.NewServer(c.Handler())
+	defer srv.Close()
+	post := func(path, body string) int {
+		r, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	upseq := uint32(20)
+	answer := func(from int) { // the lock answers OK to every batch from index from on
+		for _, bt := range pub.batches[from:] {
+			for _, it := range bt.Items {
+				upseq++
+				res := &slp.AppMsg{Cmd: slp.RspResult, MsgID: it.MsgID, TLV: []slp.TLV{slp.U8(slp.TLVResult, slp.ResultOK)}}
+				b, _ := json.Marshal(map[string]any{"lock_eui": lockEUI, "app_payload": slp.SealUp(kApp, lock, upseq, res)})
+				c.HandleUplink(bt.Gateway, "up/result", b)
+			}
+		}
+	}
+	// factory reset (binding included): back to "assigned", ready to bind again
+	n := len(pub.batches)
+	if st := post("/api/locks/"+lockEUI+"/factory-reset", `{"scope":"all"}`); st != 202 {
+		t.Fatal(st)
+	}
+	answer(n)
+	if d, _, _ = fl.Device(lock); d.State != fleet.StateAssigned || d.Primary != g2 {
+		t.Fatalf("after reset: %s %s", d.State, d.Primary)
+	}
+	// bind by hand to g1 alone: the fleet's binding goes out over the link
+	n = len(pub.batches)
+	if st := post("/api/locks/"+lockEUI+"/bind", `{"primary":"`+g1+`"}`); st != 202 {
+		t.Fatal(st)
+	}
+	if len(pub.batches) != n+1 || len(pub.batches[n].Items) != 1 {
+		t.Fatalf("bind batch: %d", len(pub.batches)-n)
+	}
+	answer(n)
+	if d, _, _ = fl.Device(lock); d.State != fleet.StateBound || d.Primary != g1 || d.Backup != "" {
+		t.Fatalf("after bind: %+v", d)
+	}
+	if st := post("/api/locks/"+lockEUI+"/bind", `{"primary":"gw-nope"}`); st != 400 {
+		t.Fatal(st)
+	}
+	// a maintenance package for a fleet lock is sealed with its own K_app
+	r, err := http.Post(srv.URL+"/api/locks/"+lockEUI+"/maint-package", "application/json", strings.NewReader(`{"ops":["devinfo"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkg maintPackage
+	json.NewDecoder(r.Body).Decode(&pkg)
+	r.Body.Close()
+	raw, _ := hex.DecodeString(pkg.Messages[len(pkg.Messages)-1].Relay)
+	if m, err := slp.OpenDown(kApp, lock, raw[1:]); err != nil || m.Cmd != slp.CmdDevInfo {
+		t.Fatalf("maint message: %v", err)
 	}
 }
 
