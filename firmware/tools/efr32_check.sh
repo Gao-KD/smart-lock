@@ -39,7 +39,7 @@ EXTRA="-I$ROOT/firmware/lock/port/efr32 -I$ROOT/firmware/lock/hal -I$ROOT/firmwa
 check EFR32FG28B322F1024IM68 EFR32FG28 "$ROOT"/firmware/lock/port/efr32/*.c
 echo "  + portable lock logic and protocol library, built for Cortex-M33"
 check EFR32FG28B322F1024IM68 EFR32FG28 "$ROOT"/common/slp/src/*.c "$ROOT"/firmware/lock/core/*.c \
-  "$ROOT"/firmware/lock/credential/*.c "$ROOT"/firmware/lock/app/lock_app.c "$ROOT"/firmware/lock/app/lock_main_ble.c \
+  "$ROOT"/firmware/lock/credential/*.c "$ROOT"/firmware/lock/app/lock_app.c "$ROOT"/firmware/lock/app/lock_ota.c "$ROOT"/firmware/lock/app/lock_main_ble.c \
   "$ROOT"/firmware/lock/mac/*.c "$ROOT"/firmware/lock/ble/*.c "$ROOT"/firmware/lock/drivers/*.c
 
 echo "ok"

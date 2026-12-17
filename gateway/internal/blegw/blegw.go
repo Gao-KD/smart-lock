@@ -157,6 +157,7 @@ type lockState struct {
 	queue    []*command
 	inflight *command
 	deadline time.Time
+	ota      *otaXfer // image block being relayed (ota.go)
 }
 
 // Manager is the gateway engine. All methods are safe for concurrent use.
@@ -529,6 +530,7 @@ func (m *Manager) onDisconnect(st *lockState, now time.Time, reason uint8) {
 	}
 	was := st.st
 	st.st, st.since = stIdle, now
+	m.otaLinkDown(st, now)
 	if st.inflight != nil {
 		// Back to the front; it is sent again (new frame counter) after the
 		// reconnect, and the lock de-duplicates by message id.
@@ -577,6 +579,12 @@ func (m *Manager) onFrame(st *lockState, b []byte, now time.Time) {
 	st.rxValid, st.rxLast = true, g.FrameCounter
 	switch g.Type {
 	case slp.FTMacCmd:
+		if len(g.Payload) > 0 && g.Payload[0] == ble.MacOTAAck {
+			if st.st == stReady {
+				m.onOTAAck(st, g.Payload, now)
+			}
+			return
+		}
 		if r, ok := ble.ParseAuthReq(g.Payload); ok && st.st == stLinked {
 			m.seq++
 			rsp := ble.Named(ble.Unicast(slp.FTMacCmd, false, m.seq, m.nextFC(), ble.AuthRsp(r.Challenge[:], uint32(now.Unix()), st.conf.Role)), m.cfg.EUI)
@@ -742,6 +750,7 @@ func (m *Manager) Tick() {
 				}
 			}
 			m.pump(st, now)
+			m.otaTick(st, now)
 		case stIdle:
 			// Expire, and after LinkDownFail hand everything back to the
 			// platform (it parks management commands and re-sends them

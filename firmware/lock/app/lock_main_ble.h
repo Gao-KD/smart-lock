@@ -29,6 +29,9 @@ extern "C" {
 #define LOCK_MAIN_BATT_PERIOD_MS (6u * 3600u * 1000u)
 /* While a relock / door-open / lockout timer runs, wake this often. */
 #define LOCK_MAIN_APP_TICK_MS 250u
+/* Setup key held this long: local reset (install mode) or alarm 8 (bound),
+ * docs/ble/lock-protocol.md 17.4. */
+#define LOCK_MAIN_SETUP_LONG_MS 10000u
 
 typedef enum {
     LOCK_IN_DOOR,        /* active = door open */
@@ -52,6 +55,8 @@ typedef struct {
     const lock_main_hooks_t *hooks;
     void                    *hctx;
     uint32_t                 batt_due_ms;
+    bool                     setup_down, setup_long;
+    uint32_t                 setup_at;
     /* statistics */
     uint32_t                 cards, keypad_entries, bells;
 } lock_main_t;

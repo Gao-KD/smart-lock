@@ -7,11 +7,12 @@
 #include "gw_json.h"
 #include "slp/app.h"
 #include "slp/ble.h"
+#include "slp/ops.h"
 #include "slp/frame.h"
 #include "slp/secure.h"
 #include "slp/security.h"
 
-const char *const gw_up_topic[] = { "up/ack", "up/result", "up/event", "up/status", "up/link" };
+const char *const gw_up_topic[] = { "up/ack", "up/result", "up/event", "up/status", "up/link", "up/ota" };
 
 #define NONE (-1)
 #define LOG_MAX 120
@@ -333,9 +334,14 @@ static void try_connect(gw_t *g, uint32_t now)
     g->connecting = (int8_t)best;
 }
 
+static void ota_link_down(gw_t *g, uint8_t idx, const char *state);
+static void ota_on_ack(gw_t *g, uint8_t idx, const uint8_t *p, uint32_t now);
+static void ota_tick(gw_t *g, uint8_t idx, uint32_t now);
+
 static void on_link_lost(gw_t *g, uint8_t idx, uint8_t reason, uint32_t now)
 {
     gw_lock_t *l = &g->locks[idx];
+    ota_link_down(g, idx, "link_down");
     if (g->connecting == (int8_t)idx) g->connecting = NONE;
     uint8_t was = l->st;
     l->st = GW_IDLE;
@@ -466,6 +472,10 @@ void gw_on_notify(gw_t *g, uint8_t idx, const uint8_t *frame, size_t n, uint32_t
     uint32_t unix_s = (uint32_t)(unix_ms(g) / 1000);
     switch (f.type) {
     case SLP_FT_MAC_CMD:
+        if (f.payload_len == 8 && f.payload[0] == SLB_MAC_OTA_ACK) {
+            if (l->st == GW_READY) ota_on_ack(g, idx, f.payload, now);
+            break;
+        }
         if (f.payload_len >= SLB_AUTH_REQ_LEN && f.payload[0] == SLB_MAC_AUTH_REQ && l->st == GW_LINKED) {
             uint8_t rsp[SLB_AUTH_RSP_LEN] = { SLB_MAC_AUTH_RSP };
             uint8_t reason = f.payload[9], flags = f.payload[11];
@@ -541,6 +551,7 @@ void gw_tick(gw_t *g, uint32_t now)
             }
             break;
         case GW_READY:
+            ota_tick(g, (uint8_t)i, now);
             if (l->inflight != NONE && after(now, l->deadline)) {
                 int c = l->inflight;
                 l->inflight = NONE;
@@ -614,6 +625,7 @@ static void remove_lock(gw_t *g, int i, uint32_t now)
     (void)now;
     if (l->st != GW_IDLE) (void)g->ops.disconnect(g->ops.ctx, (uint8_t)i, l->eui);
     if (g->connecting == i) g->connecting = NONE;
+    ota_link_down(g, (uint8_t)i, "not_bound");
     if (l->inflight != NONE) fail(g, l->inflight, "lock not bound to this gateway");
     while (l->q_head != NONE) {
         int c = l->q_head;
@@ -824,4 +836,142 @@ int gw_release(gw_t *g, uint64_t eui)
     if (i == NONE || g->locks[i].st != GW_READY) return -1;
     uint8_t p = SLB_MAC_RELEASE;
     return write_frame(g, (uint8_t)i, SLP_FT_MAC_CMD, false, ++g->seq, false, 0, &p, 1);
+}
+
+/* ---------------- OTA relay (mirrors gateway/internal/blegw/ota.go) ---------------- */
+
+static gw_ota_t *ota_of(gw_t *g, uint8_t idx)
+{
+    for (unsigned k = 0; k < GW_OTA_SESSIONS; k++) {
+        if (g->ota[k].used && g->ota[k].lock == (int8_t)idx) return &g->ota[k];
+    }
+    return NULL;
+}
+
+static void ota_progress(gw_t *g, uint64_t lock, uint32_t id, uint32_t next, const char *state, const char *reason)
+{
+    char b[200];
+    jw_t w;
+    jw_init(&w, b, sizeof(b));
+    jw_obj_begin(&w);
+    jw_hex64(&w, "lock_eui", lock);
+    jw_int(&w, "ota_id", id);
+    jw_int(&w, "next_offset", next);
+    jw_str(&w, "state", state);
+    if (reason && *reason) jw_str(&w, "reason", reason);
+    jw_int(&w, "at_ms", unix_ms(g));
+    jw_obj_end(&w);
+    pub(g, GW_UP_OTA, &w);
+}
+
+static void ota_end(gw_t *g, gw_ota_t *x, uint32_t next, const char *state, const char *reason)
+{
+    ota_progress(g, g->locks[x->lock].eui, x->id, next, state, reason);
+    x->used = false;
+}
+
+static void ota_pump(gw_t *g, uint8_t idx, gw_ota_t *x, uint32_t now)
+{
+    uint32_t end = x->base + x->len;
+    for (int k = 0; k < 4 && x->sent < end && x->sent - x->acked < SLB_OTA_WINDOW; k++) {
+        uint32_t off = x->sent - x->base, n = x->len - off;
+        if (n > GW_OTA_CHUNK) n = GW_OTA_CHUNK;
+        uint8_t p[7 + GW_OTA_CHUNK] = { SLB_MAC_OTA_DATA, (uint8_t)x->id, (uint8_t)(x->id >> 8), (uint8_t)x->sent,
+                                        (uint8_t)(x->sent >> 8), (uint8_t)(x->sent >> 16), (uint8_t)(x->sent >> 24) };
+        memcpy(p + 7, x->data + off, n);
+        if (write_frame(g, idx, SLP_FT_MAC_CMD, false, ++g->seq, false, 0, p, 7 + n) < 0) break;
+        x->sent += n;
+        x->deadline = now + GW_OTA_ACK_TIMEOUT_MS;
+    }
+}
+
+int gw_handle_ota(gw_t *g, const char *js, size_t n, uint32_t now)
+{
+    jtok_t *t = tok_pool;
+    int nt = jt_parse(js, n, t, POOL_TOK);
+    if (nt < 1 || t[0].type != JT_OBJ) return -1;
+    uint64_t lock, id, off, size;
+    int d = jt_get(js, t, 0, "data");
+    if (!jt_u64(js, t, jt_get(js, t, 0, "lock_eui"), 16, &lock) || !jt_u64(js, t, jt_get(js, t, 0, "ota_id"), 10, &id)
+        || !jt_u64(js, t, jt_get(js, t, 0, "offset"), 10, &off) || !jt_u64(js, t, jt_get(js, t, 0, "size"), 10, &size)
+        || d < 0) {
+        return -1;
+    }
+    int i = gw_find(g, lock);
+    if (i == NONE) {
+        ota_progress(g, lock, (uint32_t)id, (uint32_t)off, "not_bound", "");
+        return 0;
+    }
+    if (g->locks[i].st != GW_READY) {
+        ota_progress(g, lock, (uint32_t)id, (uint32_t)off, "link_down", "lock not connected");
+        return 0;
+    }
+    gw_ota_t *x = ota_of(g, (uint8_t)i);
+    for (unsigned k = 0; !x && k < GW_OTA_SESSIONS; k++) {
+        if (!g->ota[k].used) x = &g->ota[k];
+    }
+    if (!x) {
+        ota_progress(g, lock, (uint32_t)id, (uint32_t)off, "busy", "gateway already relaying OTA to other locks");
+        return 0;
+    }
+    int len = b64_decode(js + t[d].start, (size_t)(t[d].end - t[d].start), x->data, sizeof(x->data));
+    if (len <= 0 || off + (uint64_t)len > size) {
+        x->used = false;
+        ota_progress(g, lock, (uint32_t)id, (uint32_t)off, "failed", "bad block");
+        return -1;
+    }
+    x->used = true;
+    x->lock = (int8_t)i;
+    x->id = (uint32_t)id;
+    x->base = x->acked = x->sent = (uint32_t)off;
+    x->size = (uint32_t)size;
+    x->len = (uint16_t)len;
+    x->retries = 0;
+    ota_pump(g, (uint8_t)i, x, now);
+    return 1;
+}
+
+static void ota_on_ack(gw_t *g, uint8_t idx, const uint8_t *p, uint32_t now)
+{
+    gw_ota_t *x = ota_of(g, idx);
+    if (!x || (uint16_t)(p[1] | p[2] << 8) != (uint16_t)x->id) return;
+    uint32_t next = slp_le32(p + 3), end = x->base + x->len;
+    switch (p[7]) {
+    case SLB_OTA_ACK_STALE: ota_end(g, x, next, "stale", "lock has no such OTA session"); return;
+    case SLB_OTA_ACK_FLASH: ota_end(g, x, next, "failed", "lock flash write failed"); return;
+    case SLB_OTA_ACK_DONE: ota_end(g, x, next, "done", ""); return;
+    default: break;
+    }
+    if (next < x->base || next > end) {
+        ota_end(g, x, next, "need", "lock expects another block");
+        return;
+    }
+    x->acked = next;
+    x->retries = 0;
+    if (p[7] == SLB_OTA_ACK_GAP || x->sent < x->acked) x->sent = x->acked;
+    if (x->acked >= end) {
+        ota_end(g, x, x->acked, "need", "");
+        return;
+    }
+    ota_pump(g, idx, x, now);
+}
+
+static void ota_tick(gw_t *g, uint8_t idx, uint32_t now)
+{
+    gw_ota_t *x = ota_of(g, idx);
+    if (!x) return;
+    if (x->sent > x->acked && after(now, x->deadline)) {
+        if (++x->retries > GW_OTA_RETRIES) {
+            ota_end(g, x, x->acked, "failed", "no OTA_ACK after retries");
+            return;
+        }
+        x->sent = x->acked;
+    }
+    ota_pump(g, idx, x, now);
+}
+
+static void ota_link_down(gw_t *g, uint8_t idx, const char *state)
+{
+    gw_ota_t *x = ota_of(g, idx);
+    if (x) ota_end(g, x, x->acked, state, "lock disconnected");
 }

@@ -1,0 +1,10 @@
+# Application options of the nRF54L15 lock (west build ... -- -DCONFIG_...=y).
+
+config SL_OTA_SELFTEST_FAIL
+	bool "Test image: the post-update self-test fails"
+	help
+	  Builds an image whose self-test after a firmware update always fails,
+	  so MCUboot brings the previous image back and it reports
+	  EVT_OTA ROLLED_BACK (reason 6). Bench rollback test only.
+
+source "Kconfig.zephyr"

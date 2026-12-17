@@ -4,6 +4,7 @@ add_library(lock_logic STATIC
     lock/credential/credential.c
     lock/credential/offline_pwd.c
     lock/app/lock_app.c
+    lock/app/lock_ota.c
     lock/mac/lock_mac.c
     lock/ble/ble_link.c
     lock/ble/ble_node.c

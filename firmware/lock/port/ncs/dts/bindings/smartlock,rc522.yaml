@@ -1,0 +1,7 @@
+# 13.56 MHz card reader on SPI: MFRC522 module (bench) or FM17550 (lock
+# board), same register set; driver firmware/lock/drivers/fm17550.c.
+description: MFRC522 / FM17550 card reader (SPI mode 0, max 10 MHz)
+
+compatible: "smartlock,rc522"
+
+include: spi-device.yaml

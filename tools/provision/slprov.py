@@ -75,6 +75,12 @@ def seal_secret(pub: X25519PublicKey, kind: str, eui: str, plain: bytes) -> str:
 
 # ---------------------------------------------------------------- serial
 
+def is_error(line):
+    """Error answer of the factory console: 'err <reason>' (19.1), or '?' from
+    older firmware."""
+    return line.startswith("err ") or line == "err" or line.startswith("?")
+
+
 class Device:
     """Line-oriented factory console: one command, one answer line with a
     known prefix. Lines are never logged (the device echoes what is typed,
@@ -119,18 +125,21 @@ class Device:
         for line in self._lines(deadline):
             if line.startswith(prefix):
                 return line
-            if line.startswith("?"):
-                raise ProvError(f"device refused '{cmd.split()[0]}'")
+            if is_error(line):
+                raise ProvError(f"device refused '{cmd.split()[0]}': {line}")
         raise ProvError(f"no answer to '{cmd.split()[0]}' (wrong port, firmware without the factory commands?)")
 
     def set(self, cmd, secret=False):
-        """A setting: no answer expected, but '?' is an error."""
+        """A setting: the lock answers '<name> ok' (docs/ble/lock-protocol.md 19.2),
+        older firmware nothing; an 'err ...' or '?' line is an error."""
         self.send(cmd)
         deadline = time.monotonic() + 0.4
         name = cmd.split()[0]
         for line in self._lines(deadline):
-            if line.startswith("?"):
-                raise ProvError(f"device refused '{name}'" + ("" if secret else f": {cmd}"))
+            if is_error(line):
+                raise ProvError(f"device refused '{name}'" + ("" if secret else f": {cmd}") + f" ({line})")
+            if line == f"{name} ok":
+                break
         if self.verbose:
             print(f"  > {name} {'***' if secret else ' '.join(cmd.split()[1:])}")
 

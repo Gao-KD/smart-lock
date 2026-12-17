@@ -33,6 +33,10 @@ class FakeDevice:
     def out(self, s):
         os.write(self.master, (s + "\r\n").encode())
 
+    def ok(self, c):
+        if self.role == "lock":
+            self.out(f"{c} ok")  # 19.2: the lock confirms each setting
+
     def prov(self, st):
         need = ["id", "tenant", "eui", "kwrap", "broker"] if self.role == "gateway" else ["eui", "klink", "kapp"]
         return all(k in st for k in need)
@@ -54,8 +58,10 @@ class FakeDevice:
                 self.out(f"kcv klink={kcv(r.get('klink'))} kapp={kcv(r.get('kapp'))}")
         elif c in ("kwrap", "klink", "kapp") and len(a) == 2 and len(a[1]) == 32:
             r[c] = bytes.fromhex(a[1])
+            self.ok(c)
         elif c in ("id", "tenant", "eui", "broker", "ntp") and len(a) == 2:
             r[c] = a[1]
+            self.ok(c)
         elif c in ("dhcp", "bleaddr", "mqtt", "ip", "maxconns"):
             r[c] = a[1:]
         elif c == "save":
@@ -63,14 +69,15 @@ class FakeDevice:
             if self.flaky_save and "kwrap" in self.flash:
                 self.flash["kwrap"] = bytes(16)
             if self.prov(self.flash):
-                self.out("saved, rebooting")
+                self.out("save ok" if self.role == "lock" else "saved, rebooting")
                 time.sleep(0.3)
                 self.ram = dict(self.flash)
                 self.out("smart-lock fake " + self.role)
             else:
                 self.out("saved; still missing")
         else:
-            self.out(f"? {c}")
+            # lock firmware (lock-protocol.md 19.1): "err <reason>"; gateway: "? <cmd>"
+            self.out(f"err unknown command {c}" if self.role == "lock" else f"? {c}")
 
     def run(self):
         buf = b""

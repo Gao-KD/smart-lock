@@ -226,7 +226,7 @@ static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
     } b;
     memset(&b, 0, sizeof(b));
     b.n = n > SLB_MAX_GW ? SLB_MAX_GW : n;
-    memcpy(b.gw, gws, b.n * sizeof(ble_gw_t));
+    if (gws && b.n) memcpy(b.gw, gws, b.n * sizeof(ble_gw_t)); /* n = 0: factory reset */
     (void)hal_nvm_write(NVM_BINDING, &b, sizeof(b));
 }
 

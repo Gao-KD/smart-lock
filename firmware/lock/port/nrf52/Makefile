@@ -56,6 +56,7 @@ APP_SRC := \
   $(LOCK)/credential/credential.c \
   $(LOCK)/credential/offline_pwd.c \
   $(LOCK)/app/lock_app.c \
+  $(LOCK)/app/lock_ota.c \
   $(LOCK)/app/lock_main_ble.c \
   $(LOCK)/mac/lock_mac.c \
   $(LOCK)/ble/ble_link.c \
@@ -63,6 +64,7 @@ APP_SRC := \
   $(LOCK)/drivers/keypad.c \
   $(ROOT)/common/slp/src/app.c \
   $(ROOT)/common/slp/src/ble.c \
+  $(ROOT)/common/slp/src/sha256.c \
   $(ROOT)/common/slp/src/frame.c \
   $(ROOT)/common/slp/src/secure.c \
   $(ROOT)/common/slp/src/security.c \

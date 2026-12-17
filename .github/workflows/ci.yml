@@ -58,6 +58,9 @@ jobs:
         run: |
           pip install -r requirements.txt
           python -m unittest -v test_slprov
+      - name: Test bench maintenance tool (protocol vectors)
+        working-directory: tools/maint
+        run: python -m unittest -v test_slmaint
 
   # Whole system on one runner: 360 virtual locks, 2 gateways, platform,
   # then every feature demo end to end.

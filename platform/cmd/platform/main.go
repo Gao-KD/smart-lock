@@ -131,6 +131,7 @@ func main() {
 	})
 	client := mqtt.NewClient(opts)
 	pub.client = client
+	con.PublishRaw = func(topic string, b []byte) { client.Publish(topic, 1, false, b) }
 	gwPub.setClient(client)
 	client.Connect()
 
