@@ -44,6 +44,8 @@ void console_init(void (*on_input)(void))
     uart_irq_rx_enable(uart);
 }
 
+bool console_ready(void) { return device_is_ready(uart); }
+
 const char *console_line(void)
 {
     static char out[LINE_MAX];

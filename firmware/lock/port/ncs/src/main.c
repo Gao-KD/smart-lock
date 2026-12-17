@@ -629,6 +629,7 @@ int main(void)
 {
     reset_cause = read_reset_cause();
     console_init(wake);
+    bool console_ok = console_ready();
     LOG("smart-lock BLE lock prototype, " BOARD_NAME);
     for (int i = 0; i < 4; i++) gpio_pin_configure_dt(&btn[i], GPIO_INPUT);
     gpio_pin_configure_dt(&door, GPIO_INPUT);
@@ -664,6 +665,7 @@ int main(void)
             hal_ncs_led(1, ble_node_ready(&lm.node));
         }
         hal_ncs_poll(!started || lm.node.link.ngw == 0);
+        if (!console_ok) hal_ncs_led(2, (now / 125u) & 1u); /* LED2 fast blink: console UART down */
 
         /* Sleep until the lock logic is due, an event arrives, or the next poll. */
         uint32_t wait = POLL_MS;
