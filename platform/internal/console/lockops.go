@@ -22,6 +22,7 @@ import (
 	"github.com/Gao-KD/smart-lock/common/slpgo/simnet"
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
+	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
 )
 
 func init() {
@@ -59,6 +60,8 @@ type DeviceView struct {
 	AuthNo     uint32         `json:"factory_reset_auth_no"`
 	ResetAt    time.Time      `json:"factory_reset_at,omitempty"`
 	ResetScope string         `json:"factory_reset_scope,omitempty"`
+
+	resetBits uint8 // scope of the last FACTORY_RESET issued
 }
 
 type opsState struct {
@@ -196,7 +199,20 @@ func (c *Console) onOpsUplink(eui uint64, m *slp.AppMsg) {
 	if touched {
 		d.UpdatedAt = time.Now()
 	}
+	unbound := false
+	if m.Cmd == slp.RspResult && c.isCmd(m.MsgID, slp.CmdFactoryReset) {
+		res, _ := m.U8(slp.TLVResult)
+		unbound = res == slp.ResultOK && d.resetBits&slp.ResetBinding != 0
+		if unbound {
+			f := false
+			d.Bound, d.Bindings = &f, nil
+		}
+	}
 	c.ops.mu.Unlock()
+	if unbound && c.Reg.Fleet != nil && c.Reg.Fleet.HasLock(eui) {
+		c.Reg.Fleet.Unbound(eui) // back to install mode: bind again from the install page
+		c.AddEvent(eui, "cmd", "恢复出厂完成，门锁回到待绑定状态")
+	}
 	c.otaOnUplink(eui, m)
 }
 
@@ -220,7 +236,7 @@ func bindingTLVs(primary, backup uint64) [][]byte {
 		v := binary.LittleEndian.AppendUint64(nil, gw)
 		v = append(v, simnet.Key(simnet.TagGrpLink, gw)...)
 		v = append(v, simnet.Key(simnet.TagGrpApp, gw)...)
-		return slp.TLV{Type: tlvCfgBLEGroup, Value: v}
+		return slp.TLV{Type: ble.TLVCfgBLEGroup, Value: v}
 	}
 	first := []slp.TLV{gwTLV(primary, ble.RolePrimary)}
 	if backup != 0 {
@@ -248,6 +264,42 @@ func (c *Console) layoutBinding(eui uint64) (primary, backup uint64, err error) 
 	return primary, backup, nil
 }
 
+// bindFleetLock: a fleet lock is bound to the gateways the fleet registry
+// gives it (pinned by hand when primary is set, else the RSSI choice).
+// The CONFIGs go out now if the lock is connected, else when it is next
+// seen (sendBinding on its uplink).
+func (c *Console) bindFleetLock(w http.ResponseWriter, eui uint64, primary, backup string) {
+	fl := c.Reg.Fleet
+	d, _, _ := fl.Device(eui)
+	var err error
+	switch {
+	case primary != "":
+		d, err = fl.Assign(eui, primary, backup, false)
+	case d.State == fleet.StateInstalled:
+		d, err = fl.Assign(eui, "", "", true)
+	case d.Primary == "":
+		err = fmt.Errorf("lock %s is %s: install it to a room first", d.EUI, d.State)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	c.ensureFleetLock(eui)
+	c.mu.Lock()
+	l := c.locks[eui]
+	up, via := l != nil && l.LinkUp, ""
+	if up {
+		via = l.Gateway
+	}
+	c.mu.Unlock()
+	if up {
+		c.sendBinding(eui, via)
+	}
+	d, _, _ = fl.Device(eui)
+	writeJSON(w, http.StatusAccepted, map[string]any{"msg_ids": d.BindMsgs, "primary": d.Primary, "backup": d.Backup,
+		"state": d.State, "sent": up && len(d.BindMsgs) > 0})
+}
+
 func (c *Console) gatewayByName(name string) (uint64, error) {
 	if name == "" {
 		return 0, nil
@@ -258,10 +310,6 @@ func (c *Console) gatewayByName(name string) (uint64, error) {
 // ---- maintenance package (phone relay, section 11.5 / 13.3) ----
 
 const maintMsgBase = 0xC0000000
-
-// tlvCfgBLEGroup is SLP_TLV_CFG_BLE_GRP (0x51); ble.TLVCfgBLEGroup once the
-// install-mode change (PR 27) is in.
-const tlvCfgBLEGroup = 0x51
 
 type maintMsg struct {
 	MsgID uint32 `json:"msg_id"`
@@ -283,10 +331,10 @@ func (c *Console) maintPackage(eui uint64, ops []string, hours int, resetScope u
 	}
 	validTo := time.Now().Add(time.Duration(hours) * time.Hour)
 	pub := ble.PhonePub(0, validTo, ble.TokenFMaint)
-	kApp := simnet.Key(simnet.TagApp, eui)
+	kApp := AppKey(c.Reg.Fleet, eui)
 	pkg := maintPackage{Lock: fmt.Sprintf("%016x", eui), ValidTo: validTo, TokenPub: hex.EncodeToString(pub),
 		PhoneKey: hex.EncodeToString(ble.PhoneKey(kApp, eui, pub))}
-	add := func(name string, cmd uint8, tlv []byte) {
+	add := func(name string, cmd uint8, tlv []byte) uint32 {
 		c.ops.mu.Lock()
 		c.ops.maint++
 		id := maintMsgBase + c.ops.maint
@@ -297,11 +345,29 @@ func (c *Console) maintPackage(eui uint64, ops []string, hours int, resetScope u
 		c.ops.mu.Unlock()
 		sealed := slp.SealDownRaw(kApp, eui, cmd, id, uint32(validTo.Unix()), tlv)
 		pkg.Messages = append(pkg.Messages, maintMsg{MsgID: id, Name: name, Relay: hex.EncodeToString(append([]byte{ble.PhRelayDown}, sealed...))})
+		return id
 	}
 	add("校时", slp.CmdTimeSync, slp.EncodeTLV([]slp.TLV{slp.U32(slp.TLVUnixTime, uint32(time.Now().Unix()))}))
 	for _, op := range ops {
 		switch op {
 		case "bind":
+			if fl := c.Reg.Fleet; fl != nil && fl.HasLock(eui) {
+				// fleet lock: the gateways the install page assigned
+				d, _, _ := fl.Device(eui)
+				reqs, err := fl.BindingRequests(eui, d.Primary)
+				if err != nil {
+					return pkg, err
+				}
+				if len(reqs) == 0 {
+					return pkg, fmt.Errorf("lock %s is %s: assign its gateways first (or it has a binding in flight)", d.EUI, d.State)
+				}
+				var ids []uint32
+				for i, r := range reqs {
+					ids = append(ids, add(fmt.Sprintf("绑定 %d/%d", i+1, len(reqs)), slp.CmdConfig, r.TLV))
+				}
+				fl.BindingSent(eui, ids)
+				continue
+			}
 			p, b, err := c.layoutBinding(eui)
 			if err != nil {
 				return pkg, err
@@ -331,7 +397,7 @@ func (c *Console) maintUpload(eui uint64, relays []string) (int, error) {
 		if err != nil || len(b) < 2 || b[0] != ble.PhRelayUp {
 			return n, fmt.Errorf("not a RELAY_UP: %q", h)
 		}
-		seq, m, err := slp.OpenUp(simnet.Key(simnet.TagApp, eui), eui, b[1:])
+		seq, m, err := slp.OpenUp(AppKey(c.Reg.Fleet, eui), eui, b[1:])
 		if err != nil {
 			return n, fmt.Errorf("RELAY_UP failed the end-to-end MIC")
 		}
@@ -360,6 +426,7 @@ func (c *Console) nextAuthNo(eui uint64, scope uint8) uint32 {
 	d.AuthNo++
 	d.ResetAt = time.Now()
 	d.ResetScope = fmt.Sprintf("0x%02x", scope)
+	d.resetBits = scope
 	return d.AuthNo
 }
 
@@ -427,6 +494,10 @@ func (c *Console) registerLockOps(mux *http.ServeMux) {
 			Backup  string `json:"backup"`
 		}
 		if !decode(w, r, &b) {
+			return
+		}
+		if fl := c.Reg.Fleet; fl != nil && fl.HasLock(eui) {
+			c.bindFleetLock(w, eui, b.Primary, b.Backup)
 			return
 		}
 		p, bk, err := c.layoutBinding(eui)

@@ -1379,10 +1379,10 @@ MAC 明文  2107008004000000
 
 | 接口 | 作用 |
 | --- | --- |
-| `POST /api/locks/{lock}/bind` `{primary, backup}` | 经网关下发绑定（不带参数时用楼层布局的主/备网关） |
+| `POST /api/locks/{lock}/bind` `{primary, backup}` | 经网关下发绑定。已导入设备台账的锁：带参数时固定到指定网关，不带参数时用安装页按 RSSI 分配的主/备网关；锁在线就立即下发，否则等它下次上线（`up/link`）。未登记的锁（仿真）用楼层布局 |
 | `POST /api/locks/{lock}/query` `{what: status/devinfo/config/creds/ota}` | 查询；结果见 `GET /api/locks/{lock}/device` |
 | `POST /api/locks/{lock}/time-sync` | 校时 |
-| `POST /api/locks/{lock}/factory-reset` `{scope: all/creds/data}` | 恢复出厂（AUTH_NO 自动递增） |
+| `POST /api/locks/{lock}/factory-reset` `{scope: all/creds/data}` | 恢复出厂（AUTH_NO 自动递增）。范围含绑定（all）且锁回复 OK 后，台账里的锁回到“已分配、待绑定”，保留房间和网关分配 |
 | `POST /api/locks/{lock}/maint-package` `{ops: [bind, status, devinfo, factory-reset]}` | 给安装 App 的维护令牌 + 封装好的 RELAY_DOWN 报文 |
 | `POST /api/locks/{lock}/maint-upload` `{relay_up: [...]}` | App 上传锁的 RELAY_UP 回执 |
 | `POST /api/ota/images?version=1.3.0` | 上传签名镜像（原始字节） |
