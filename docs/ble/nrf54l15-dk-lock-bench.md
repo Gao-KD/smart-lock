@@ -394,7 +394,7 @@ python slmaint.py open --platform http://localhost:8080 --lock 5a00000000010101 
 | 3 | 室内反锁（串口 `knob on`）后再 `open` | `OPEN: DOUBLE_LOCKED`，门不开（从外面开不了反锁的门，宿管钥匙也一样）。测完 `knob off` |
 | 4 | 拔掉网关 | 已经签发的钥匙照样能开门（手机钥匙不需要网关在线），记录在网关恢复后补传 |
 
-真手机（nRF Connect）只能看广播、连上看服务和 18 字节的 CHALLENGE，算不了 OPEN 的 proof；要用真手机开门需要住户 App 按第 11.4 节实现，算法和 `slmaint.py` 里的 `phone_open()` 一样。
+真手机开门用测试小程序 [tools/miniprogram/ble-open](../../tools/miniprogram/ble-open/README.md)：微信开发者工具导入、测试号真机预览，平台地址填 Mac 的局域网 IP。nRF Connect 只能看广播、连上看服务和 18 字节的 CHALLENGE，算不了 OPEN 的 proof。
 
 ## 8. 协议 v1.1 新功能测试
 

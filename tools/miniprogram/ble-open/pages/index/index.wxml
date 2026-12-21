@@ -1,0 +1,38 @@
+<view class="card">
+  <view class="row"><text class="lbl">平台地址</text><input class="in" value="{{platform}}" data-f="platform" bindinput="onInput" placeholder="http://192.168.1.2:8080"/></view>
+  <view class="row"><text class="lbl">锁 EUI</text><input class="in" value="{{lock}}" data-f="lock" bindinput="onInput" maxlength="16"/></view>
+  <view class="row"><text class="lbl">用户 ID</text><input class="in short" type="number" value="{{userId}}" data-f="userId" bindinput="onInput"/>
+    <text class="lbl2">有效小时</text><input class="in short" type="number" value="{{hours}}" data-f="hours" bindinput="onInput"/></view>
+  <view class="row"><text class="lbl">宿管钥匙</text><switch checked="{{admin}}" bindchange="onAdmin"/></view>
+  <view class="key">{{keyInfo}}</view>
+  <view class="btns">
+    <button size="mini" bindtap="onFetchKey" disabled="{{busy}}">申请钥匙</button>
+    <button size="mini" bindtap="onForgetKey" disabled="{{busy}}">删除钥匙</button>
+  </view>
+</view>
+
+<view class="card">
+  <view class="hint">先碰一下锁的键盘（或串口输入 pin *），30 秒内点开门。</view>
+  <button class="open" type="primary" bindtap="onOpen" loading="{{busy}}" disabled="{{busy}}">开门</button>
+  <view wx:if="{{result}}" class="result {{result.ok ? 'ok' : 'bad'}}">
+    <view class="rt">{{result.title}}</view>
+    <view class="rx">{{result.text}}</view>
+  </view>
+</view>
+
+<view class="card">
+  <view class="btns">
+    <button size="mini" bindtap="onScan">{{scanning ? '停止扫描' : '扫描门锁'}}</button>
+    <button size="mini" bindtap="clearLog">清空日志</button>
+  </view>
+  <view wx:for="{{locks}}" wx:key="deviceId" class="lockrow" data-i="{{index}}" bindtap="onPickLock">
+    <text class="mono">{{item.eui}}</text>
+    <text class="tag {{item.phone ? 'on' : ''}}">{{item.phone ? '手机窗口开' : (item.unbound ? '安装模式' : '只许网关')}}</text>
+    <text class="rssi">{{item.rssi}} dBm</text>
+    <view class="dev">{{item.deviceId}}</view>
+  </view>
+</view>
+
+<view class="card log">
+  <view wx:for="{{logs}}" wx:key="*this" class="mono">{{item}}</view>
+</view>
