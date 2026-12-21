@@ -16,13 +16,25 @@ import (
 // seen; heartbeats tell it the newest one. A gap that stays open for a few
 // seconds (records that overflowed the lock's queue during a long outage,
 // or uplinks that gave up after their retries) is pulled with READ_LOG.
+//
+// Some gaps cannot be filled: the lock keeps its log in RAM, so records
+// still queued when it restarted are gone, and after a restart it carries
+// on above the LOG_SEQ bound it saved, skipping the numbers in between. The
+// lock answers READ_LOG with RESULT OK and COUNT = records it re-sent and
+// simply leaves those out. A LOG_SEQ is given up (counted in Lost) when a
+// READ_LOG covering it re-sent nothing, or when it is still missing after
+// lostAfterAsks answered READ_LOGs.
 
 const (
 	gapGrace      = 3 * time.Second  // events may still be on their way
 	readLogRetry  = 10 * time.Second // between READ_LOG requests for one lock
 	readLogMax    = 16               // records per READ_LOG (the lock's queue size)
 	lockLogWindow = 128              // records the lock keeps (LOCK_LOG_SIZE)
+	lostAfterAsks = 2                // answered READ_LOGs before a LOG_SEQ is given up
 )
+
+// logRange is the span one READ_LOG asked for.
+type logRange struct{ from, to uint32 }
 
 // firstSight de-duplicates uplinks retransmitted after a lost ACK.
 func (l *LockView) firstSight(key uint64) bool {
@@ -57,6 +69,7 @@ func (c *Console) noteRecord(l *LockView, m *slp.AppMsg) bool {
 	l.logSeen[s] = true
 	l.Records++
 	delete(l.missing, s)
+	delete(l.asked, s)
 	c.noteHead(l, s)
 	if len(l.logSeen) > 4*lockLogWindow {
 		for k := range l.logSeen {
@@ -80,6 +93,7 @@ func (c *Console) noteHead(l *LockView, head uint32) {
 			// The lock's log restarted (factory reset / new board).
 			l.LogSeq = head
 			l.missing = map[uint32]time.Time{}
+			l.asked = nil
 		}
 		return
 	}
@@ -210,11 +224,24 @@ func (c *Console) pullGaps(ctx context.Context) {
 		count int
 	}
 	var todo []pull
+	var notes []lostNote
 	now := time.Now()
 	c.mu.Lock()
 	for eui, l := range c.locks {
 		if len(l.missing) == 0 || now.Sub(l.readLogAt) < readLogRetry {
 			continue
+		}
+		var gone []uint32
+		for s := range l.missing {
+			if l.asked[s] >= lostAfterAsks {
+				gone = append(gone, s)
+			}
+		}
+		if len(gone) > 0 {
+			notes = append(notes, lostNote{eui, c.giveUpLocked(l, gone)})
+			if len(l.missing) == 0 {
+				continue
+			}
 		}
 		var from uint32
 		for s, at := range l.missing {
@@ -239,11 +266,88 @@ func (c *Console) pullGaps(ctx context.Context) {
 		todo = append(todo, pull{eui, from, int(last-from) + 1})
 	}
 	c.mu.Unlock()
+	for _, n := range notes {
+		c.AddEvent(n.eui, "cmd", n.text)
+	}
 	for _, p := range todo {
 		tlv := slp.EncodeTLV([]slp.TLV{slp.U32(slp.TLVLogSeq, p.from), slp.U16(slp.TLVCount, uint16(p.count))})
 		ids, err := c.Svc.Submit(ctx, []dispatch.Request{{LockEUI: p.eui, Cmd: dispatch.CmdReadLog, TLV: tlv, Priority: dispatch.P2Management}})
-		if err == nil {
-			c.AddEvent(p.eui, "cmd", fmt.Sprintf("发现缺失的开门/告警记录 #%d 起 %d 条，下发补传 (指令 %d)", p.from, p.count, ids[0]))
+		if err != nil || len(ids) == 0 {
+			continue
+		}
+		c.mu.Lock()
+		if l := c.locks[p.eui]; l != nil {
+			if l.readLogs == nil {
+				l.readLogs = map[uint32]logRange{}
+			}
+			if len(l.readLogs) > 8 { // answers that never came: forget them
+				l.readLogs = map[uint32]logRange{}
+			}
+			l.readLogs[ids[0]] = logRange{p.from, p.from + uint32(p.count) - 1}
+		}
+		c.mu.Unlock()
+		c.AddEvent(p.eui, "cmd", fmt.Sprintf("发现缺失的开门/告警记录 #%d 起 %d 条，下发补传 (指令 %d)", p.from, p.count, ids[0]))
+	}
+}
+
+type lostNote struct {
+	eui  uint64
+	text string
+}
+
+// readLogAnsweredLocked handles the lock's answer to a READ_LOG the
+// platform sent for a gap; it returns an event text when records were given
+// up. c.mu must be held.
+func (c *Console) readLogAnsweredLocked(l *LockView, m *slp.AppMsg, res uint8) string {
+	r, ok := l.readLogs[m.MsgID]
+	if !ok {
+		return ""
+	}
+	delete(l.readLogs, m.MsgID)
+	if res != slp.ResultOK {
+		return "" // not executed (expired, offline...): ask again later
+	}
+	var span []uint32
+	for s := r.from; s <= r.to && s >= r.from; s++ {
+		if _, still := l.missing[s]; still {
+			span = append(span, s)
 		}
 	}
+	if n, ok := m.U16(slp.TLVCount); ok && n == 0 {
+		// The lock has none of them any more.
+		if len(span) == 0 {
+			return ""
+		}
+		return c.giveUpLocked(l, span)
+	}
+	if l.asked == nil {
+		l.asked = map[uint32]uint8{}
+	}
+	for _, s := range span {
+		if l.asked[s] < 255 {
+			l.asked[s]++
+		}
+	}
+	return ""
+}
+
+// giveUpLocked stops pulling the given LOG_SEQs. c.mu must be held.
+func (c *Console) giveUpLocked(l *LockView, seqs []uint32) string {
+	lo, hi := seqs[0], seqs[0]
+	for _, s := range seqs {
+		delete(l.missing, s)
+		delete(l.asked, s)
+		if s < lo {
+			lo = s
+		}
+		if s > hi {
+			hi = s
+		}
+	}
+	l.Lost += len(seqs)
+	l.Missing = len(l.missing)
+	if lo == hi {
+		return fmt.Sprintf("记录 #%d 在锁上已不存在（锁重启前未上传或重启时跳过的序号），不再补传", lo)
+	}
+	return fmt.Sprintf("记录 #%d–#%d 中 %d 条在锁上已不存在（锁重启前未上传或重启时跳过的序号），不再补传", lo, hi, len(seqs))
 }

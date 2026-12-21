@@ -534,6 +534,7 @@ curl -X POST $P/api/locks/5a00000000010101/factory-reset -d '{"scope":"all"}'
 | 喇叭没声音 | 用 `voice 1` 单独测；TF 卡里有没有 `MP3/0001.mp3`；VCC 是否接的 5V；RX 是否接在 P1.11 上并串了 1 kΩ；上电后等 3 s |
 | 门磁没反应 | 串口应该打印过 `door sensor connected (closed)`；万用表量门磁两根线，磁铁靠近时应该导通 |
 | 串口什么都没有 | Board Configurator 里 VCOM1（P1.04–P1.07）必须开着，只关它的流控；两个串口都试一下，115200；打开串口后按 RESET 或敲 `info` 回车。不确定时先在 Board Configurator 里恢复默认，有输出了再按第 2 节逐项改 |
+| 控制台每 10 秒刷一条“发现缺失的开门/告警记录 #1 起 16 条，下发补传” | 锁重启过：重启前还没上传的记录只在内存里，重启后丢了，序号也会跳过一段。平台补传一两次拿不回来就会记一条“在锁上已不存在，不再补传”然后停止（PR 31 之前的平台会一直重试，更新平台即可） |
 | 一直广播、网关不连 | 见 [dk-lock-prototype.md 第 7 节](dk-lock-prototype.md#7-故障排查) |
 | 升级后一直停在旧版本，没有 APPLYING | 门没关好、反锁着门或电量不是“正常”、手机连着都会等；`status` 看 OTA 状态，verified 就是在等条件 |
 | `west flash` 后串口没有输出、反复重启 | 从没有 MCUboot 的旧固件升级过来时要整片擦除一次：`west flash -d build/lock54 --erase`，然后重新 `sim 1 1 1` + `save` |

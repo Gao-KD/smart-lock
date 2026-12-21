@@ -34,6 +34,7 @@ type opsLock struct {
 	img      []byte
 	newFw    []byte
 	resetCnt int
+	logs     map[uint32]bool // LOG_SEQs still in the lock's log ring (READ_LOG)
 }
 
 type opsBench struct {
@@ -106,6 +107,18 @@ func (l *opsLock) exec(m *slp.AppMsg) []*slp.AppMsg {
 	set := func(r uint8) { rsp.TLV[0].Value[0] = r }
 	var extra []*slp.AppMsg
 	switch m.Cmd {
+	case slp.CmdReadLog:
+		from, _ := m.U32(slp.TLVLogSeq)
+		cnt, _ := m.U16(slp.TLVCount)
+		n := uint16(0)
+		for s := from; s < from+uint32(cnt); s++ {
+			if l.logs[s] {
+				extra = append(extra, &slp.AppMsg{Cmd: slp.EvtAccess, TLV: []slp.TLV{slp.U32(slp.TLVLogSeq, s),
+					slp.U8(slp.TLVResult, slp.ResultOK), slp.U8(slp.TLVReplayed, 1)}})
+				n++
+			}
+		}
+		rsp.TLV = append(rsp.TLV, slp.U16(slp.TLVCount, n))
 	case slp.CmdDevInfo:
 		rsp.TLV = append(rsp.TLV, slp.TLV{Type: slp.TLVFwVer, Value: l.fw}, slp.U8(slp.TLVHwVer, 2),
 			slp.TLV{Type: slp.TLVModel, Value: []byte("SL-54L")}, slp.U8(slp.TLVBindState, uint8(l.bound)),
