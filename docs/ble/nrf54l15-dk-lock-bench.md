@@ -371,6 +371,31 @@ DK 没有的硬件用串口命令模拟：
 | 6 | 网关重新上电 | 门锁自动重连，排队的记录补传 |
 | 7 | 拔掉门锁 USB 再插上 | 网关不报 `replayed frame`（帧计数器已保存） |
 
+### 7.1 手机蓝牙开门（电脑当手机）
+
+还没有住户 App 时，用电脑（要有蓝牙）扮演手机：`tools/maint/slmaint.py open` 先向平台申请一把手机钥匙（令牌公开部分 + K_ph），再用它连锁、回 CHALLENGE、发 OPEN，最后验锁回的 RESULT 回执（协议第 11.4 节）。前提：锁已经通过网关连上平台并对过时（令牌有效期要按锁的时钟判断）。
+
+```sh
+cd tools/maint && pip install bleak cryptography
+python slmaint.py scan                      # 列出附近的锁（Company ID 0xFFFF）和地址
+```
+
+macOS 上 bleak 拿不到真实的蓝牙 MAC，用的是系统给的 UUID（形如 `1A2B3C4D-....`），所以地址要用 `scan` 打印出来的那一列，不要用锁开机日志里的 `BLE address`；Linux / Windows 上两者一样。锁平时只让网关连，`scan` 之前和 `open` 之前都要先碰一下键盘（或串口敲 `pin *`）打开 30 s 手机窗口。
+
+```sh
+# 碰一下键盘，30 s 内执行：
+python slmaint.py open --platform http://localhost:8080 --lock 5a00000000010101 --address <scan 看到的地址>
+```
+
+| # | 操作 | 预期 |
+| --- | --- | --- |
+| 1 | 按上面执行 | 脚本打印 `OPEN: OK (receipt verified)`；锁开门（电机、语音、LED0），串口打印 `phone key checked`；控制台出现“平台给用户 1 签发手机蓝牙钥匙”和一条开门记录（凭证类型手机） |
+| 2 | 不碰键盘直接 `open` | 连不上（不在手机窗口内，锁只让网关连） |
+| 3 | 室内反锁（串口 `knob on`）后再 `open` | `OPEN: DOUBLE_LOCKED`，门不开（从外面开不了反锁的门，宿管钥匙也一样）。测完 `knob off` |
+| 4 | 拔掉网关 | 已经签发的钥匙照样能开门（手机钥匙不需要网关在线），记录在网关恢复后补传 |
+
+真手机（nRF Connect）只能看广播、连上看服务和 18 字节的 CHALLENGE，算不了 OPEN 的 proof；要用真手机开门需要住户 App 按第 11.4 节实现，算法和 `slmaint.py` 里的 `phone_open()` 一样。
+
 ## 8. 协议 v1.1 新功能测试
 
 对应 [lock-protocol.md](lock-protocol.md) 里标【新增】的部分。8.1–8.4 只要一块 DK 和电脑；8.5 要电脑有蓝牙；8.6–8.8 要第 7 节的网关和平台。平台接口都在 lock-protocol.md 第 25.4 节，下面的 `{lock}` 用锁的 EUI（`5a00000000010101`）。
@@ -451,7 +476,7 @@ curl $P/api/locks/5a00000000010101/device
 cd tools/maint
 python slmaint.py package --platform http://localhost:8080 --lock 5a00000000010101 --ops devinfo,status > pkg.json
 # 锁上短按 Button 2（已绑定时要先开维护窗口；安装模式不用）
-python slmaint.py run --pkg pkg.json --address <锁的 BLE 地址，见开机日志 BLE address> --upload http://localhost:8080
+python slmaint.py run --pkg pkg.json --address <锁的地址：Linux/Windows 用开机日志的 BLE address，macOS 用 slmaint.py scan 打印的 UUID> --upload http://localhost:8080
 ```
 
 预期：`maintenance login: OK (receipt verified)`；每条指令打印 `reply N bytes`；平台收到回执。锁的串口打印 `maintenance session open`，平台记录里多一条维护登录（来源 6）。
@@ -538,7 +563,7 @@ curl -X POST $P/api/locks/5a00000000010101/factory-reset -d '{"scope":"all"}'
 | 一直广播、网关不连 | 见 [dk-lock-prototype.md 第 7 节](dk-lock-prototype.md#7-故障排查) |
 | 升级后一直停在旧版本，没有 APPLYING | 门没关好、反锁着门或电量不是“正常”、手机连着都会等；`status` 看 OTA 状态，verified 就是在等条件 |
 | `west flash` 后串口没有输出、反复重启 | 从没有 MCUboot 的旧固件升级过来时要整片擦除一次：`west flash -d build/lock54 --erase`，然后重新 `sim 1 1 1` + `save` |
-| slmaint.py 连不上 | 已绑定的锁要先短按 Button 2；地址用开机日志的 `BLE address`；Linux 上 BlueZ 要先 `bluetoothctl power on` |
+| slmaint.py 连不上 | `open` 要先碰键盘（30 s 窗口），`run` 要先短按 Button 2（3 min 窗口）；macOS 地址用 `slmaint.py scan` 打印的 UUID，Linux/Windows 用开机日志的 `BLE address`；Linux 上 BlueZ 要先 `bluetoothctl power on` |
 
 ## 10. 已验证与未验证
 
