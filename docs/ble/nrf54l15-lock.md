@@ -89,7 +89,7 @@ west build -b nrf54l15dk/nrf54l15/cpuapp -d build/lock54 firmware/lock/port/ncs 
 west flash -d build/lock54            # 第一次如果报 readback protection：west flash --recover
 ```
 
-串口：DK 的第一个虚拟串口（VCOM0，P1.04 TX / P1.05 RX），115200 8N1。
+串口：DK 的 VCOM1（P1.04 TX / P1.05 RX），115200 8N1。Board Configurator 里 VCOM1 要保持打开，只关它的流控，见 [nrf54l15-dk-lock-bench.md 第 2 节](nrf54l15-dk-lock-bench.md#2-第一步board-configurator-设置必须先做)。
 
 配置和操作命令与 nRF52 DK 原型完全一样（`sim 1 1 1`、`save`、`card`、`pin`、`door`、`status`……），见 [dk-lock-prototype.md](dk-lock-prototype.md) 第 2–4 节。
 
@@ -116,7 +116,7 @@ nRF54L15 DK 的按键和 LED 从 0 开始编号（nRF52 DK 从 1 开始），功
 | MC-38 门磁 | 一端 | P1.12 | 另一端接 GND；内部上拉，低 = 门关；接上并读到“关”以后接管 Button 1 |
 | DFPlayer Mini | RX | P1.11（串 1 kΩ） | UARTE21 只发不收，9600 波特；VCC 接 5 V，喇叭接 SPK1/SPK2；TF 卡放 `/MP3/0001.mp3` 起的语音（`firmware/tools/make_voice.sh`） |
 | RC522 读卡 | SDA / SCK / MOSI / MISO | P2.05 / P2.01 / P2.02 / P2.04 | SPIM00 4 MHz；RST 接 3.3 V，IRQ 不接（轮询）；要在 Board Configurator 关外部存储 |
-| 4x3 矩阵键盘 | R1–R4 / C1–C3 | P1.06、P1.07、P2.00、P2.03 / P0.00、P0.02、P0.03 | 要关 VCOM1 和 VCOM0 流控 |
+| 4x3 矩阵键盘 | R1–R4 / C1–C3 | P1.06、P1.07、P2.00、P2.03 / P0.00、P0.02、P0.03 | 要关 VCOM0 和 VCOM1 流控 |
 
 引脚定义在 `firmware/lock/port/ncs/boards/nrf54l15dk_nrf54l15_cpuapp.overlay`，改接线只改这个文件。
 

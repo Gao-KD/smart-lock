@@ -43,10 +43,14 @@ type LockView struct {
 	LockedOut  bool `json:"locked_out"`
 	// Record log: highest LOG_SEQ the lock reported, records received, and
 	// records known to exist but not received yet (pulled with READ_LOG).
-	LogSeq     uint32         `json:"log_seq"`
-	Records    int            `json:"records"`
-	Missing    int            `json:"missing"`
-	ReadLogs   int            `json:"read_logs"`
+	LogSeq   uint32 `json:"log_seq"`
+	Records  int    `json:"records"`
+	Missing  int    `json:"missing"`
+	ReadLogs int    `json:"read_logs"`
+	// Records the lock no longer has (READ_LOG answered without them, e.g.
+	// queued in RAM when the lock restarted, or sequence numbers it skipped
+	// on boot): no longer pulled.
+	Lost       int            `json:"lost,omitempty"`
 	Alarms     int            `json:"alarms"`
 	LastAlarm  string         `json:"last_alarm,omitempty"`
 	Request    *UnlockRequest `json:"request,omitempty"`
@@ -64,6 +68,8 @@ type LockView struct {
 	logSeen    map[uint32]bool
 	missing    map[uint32]time.Time
 	readLogAt  time.Time
+	readLogs   map[uint32]logRange // READ_LOG in flight, by msg_id
+	asked      map[uint32]uint8    // LOG_SEQ -> READ_LOGs the lock answered OK without it
 	dedup      map[uint64]bool
 	dedupOrder []uint64
 	ofpIndex   map[uint32]uint8 // hour -> next offline password index
@@ -318,8 +324,12 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		if v, ok := m.U32(slp.TLVLogSeq); ok {
 			c.noteHead(l, v)
 		}
+		lostNote := c.readLogAnsweredLocked(l, m, res)
 		name := slp.ResultNames[res]
 		c.mu.Unlock()
+		if lostNote != "" {
+			c.AddEvent(eui, "cmd", lostNote)
+		}
 		c.Svc.OnResult(eui, m.MsgID, name)
 		if c.Reg.Fleet != nil {
 			c.Reg.Fleet.OnResult(eui, m.MsgID, name == "OK" || name == "DUPLICATE")
