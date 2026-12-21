@@ -44,20 +44,22 @@
 
 ## 2. 第一步：Board Configurator 设置（必须先做）
 
-nRF54L15 DK 出厂时有几件事会让外接模块不工作。**接任何线之前**，在电脑上装 [nRF Connect for Desktop](https://www.nordicsemi.com/Products/Development-tools/nRF-Connect-for-Desktop)，打开里面的 **Board Configurator**，USB 接上 DK，选中这块板，改下面 4 项，然后点 Write config：
+nRF54L15 DK 出厂时有几件事会让外接模块不工作。**接任何线之前**，在电脑上装 [nRF Connect for Desktop](https://www.nordicsemi.com/Products/Development-tools/nRF-Connect-for-Desktop)，打开里面的 **Board Configurator**，USB 接上 DK，选中这块板，按下表改（VCOM1 保持打开，其余 4 项要改），然后点 Write config：
 
 | 设置 | 改成 | 不改会怎样 |
 | --- | --- | --- |
 | **VDD** | **3.3 V** | 出厂是 1.8 V。RC522 是 3.3 V 器件，DRV8833 输入高电平要 2 V，DFPlayer 按 3.3 V 电平工作，1.8 V 下全部不可靠 |
 | **External memory（外部 Flash）** | **关**（引脚走 P2 排针） | P2.00–P2.05 默认连着板载 MX25R64 Flash，不连排针。读卡器的 SPI 和键盘的两行都在这几个脚上 |
-| **VCOM1** | **关** | P0.00–P0.03 默认连着板载调试芯片（第二个虚拟串口），键盘的三列在这几个脚上 |
-| **VCOM0 的 RTS/CTS（HWFC）** | **关** | P1.06/P1.07 默认是第一个虚拟串口的流控线，键盘的两行在这两个脚上。VCOM0 本身（P1.04/P1.05，控制台）保持打开 |
+| **VCOM0** | **关** | VCOM0 是 P0.00–P0.03（UART_0），默认连着板载调试芯片，键盘的三列在这几个脚上 |
+| **VCOM1** | **开（保持默认）** | VCOM1 是 P1.04–P1.07（UART_1），**门锁控制台就在 P1.04/P1.05 上**。关了它串口就一个字都没有 |
+| **VCOM1 的 RTS/CTS（HWFC）** | **关** | P1.06/P1.07 是 VCOM1 的流控线，键盘的两行在这两个脚上。只关流控，VCOM1 的 TX/RX 保持连着 |
 
 改完用万用表量一下 DK 排针上标 VDD 的脚对 GND，应该是 3.3 V。
 
 注意：
 
 - 有用户反映较旧版本的 Board Configurator 里找不到“外部存储”开关。先把 nRF Connect for Desktop 和 Board Configurator 升到最新；还是没有的话，读卡器和键盘第 3、4 行会不通，其余功能不受影响（见第 8 节）。
+- **别按名字猜脚**：Board Configurator 里每个 VCOM 旁边会列出它的引脚，以引脚为准，要关的是 P0.00–P0.03 那一组，要留着的是 P1.04/P1.05。本文档早先版本把两个 VCOM 写反了（让人关掉 VCOM1），按那个设置控制台会完全没有输出；如果你按旧版设过，先在 Board Configurator 里恢复默认，再按上表改。
 - 设置写在 DK 的电源管理芯片和调试芯片里，重新烧固件不会丢，只需要设一次。
 
 ## 3. 引脚分配与接线
@@ -68,16 +70,16 @@ DK 上 31 个 GPIO 的分配。“板载”是 DK 自己占的，不能动；“
 
 | 引脚 | 用途 | 类别 | 方向 | 备注 |
 | --- | --- | --- | --- | --- |
-| P0.00 | 键盘 C1（第 1 列） | 外接 | 入，上拉 | 要关 VCOM1 |
+| P0.00 | 键盘 C1（第 1 列） | 外接 | 入，上拉 | 要关 VCOM0 |
 | P0.01 | 不用 | — | — | DevZone 有人报告这个脚在 DK 上当输入读不对，留空 |
-| P0.02 | 键盘 C2 | 外接 | 入，上拉 | 要关 VCOM1 |
-| P0.03 | 键盘 C3 | 外接 | 入，上拉 | 要关 VCOM1 |
+| P0.02 | 键盘 C2 | 外接 | 入，上拉 | 要关 VCOM0 |
+| P0.03 | 键盘 C3 | 外接 | 入，上拉 | 要关 VCOM0 |
 | P0.04 | Button 3：反锁旋钮 | 板载 | 入 | |
 | P1.00 / P1.01 | 32.768 kHz 晶振 | 板载 | — | |
 | P1.02 / P1.03 | NFC 天线接口（芯片自带 NFC，门锁不用） | 板载 | — | 默认不连排针 |
-| P1.04 / P1.05 | 控制台串口 TX / RX（VCOM0） | 板载 | — | 115200 8N1 |
-| P1.06 | 键盘 R1（第 1 行） | 外接 | 出，开漏 | 要关 VCOM0 流控 |
-| P1.07 | 键盘 R2 | 外接 | 出，开漏 | 要关 VCOM0 流控 |
+| P1.04 / P1.05 | 控制台串口 TX / RX（VCOM1） | 板载 | — | 115200 8N1 |
+| P1.06 | 键盘 R1（第 1 行） | 外接 | 出，开漏 | 要关 VCOM1 流控 |
+| P1.07 | 键盘 R2 | 外接 | 出，开漏 | 要关 VCOM1 流控 |
 | P1.08 | Button 2：室内设置键（短按开维护窗口，长按 10 s 本地复位） | 板载 | 入 | |
 | P1.09 | Button 1：门磁模拟 | 板载 | 入 | |
 | P1.10 | LED1：网关链路 READY | 板载 | 出 | |
@@ -231,10 +233,12 @@ VS Code 里：Add build configuration，板子选 `nrf54l15dk/nrf54l15/cpuapp`�
 
 ### 4.3 串口
 
-DK 插 USB 后电脑上出现两个串口，用**第一个**（VCOM0），115200 8N1。macOS 是 `/dev/tty.usbmodem...1`，Windows 是编号小的那个 COM 口。
+DK 插 USB 后电脑上出现两个串口。控制台在 DK 的 VCOM1（P1.04/P1.05）上，但电脑这边的编号和它不一一对应：在 macOS 上实测是名字以 `1` 结尾的那个（`/dev/cu.usbmodem...1`，nRF Connect Serial Terminal 里排第一个），Windows 上一般是编号小的那个 COM 口；哪个有输出就用哪个。115200 8N1，不开流控。macOS 上用 `cu.` 开头的设备名，`tty.` 的有时会卡住。
+
+开机信息只在上电那一刻打印一次，串口晚打开就看不到；打开串口后按 RESET，或者敲 `info` 回车（串口不回显输入）。
 
 ```sh
-screen /dev/tty.usbmodem0010577xxxxx1 115200    # 或用 VS Code 的 nRF Terminal、PuTTY、SSCOM
+screen /dev/cu.usbmodem0010577xxxxx1 115200    # 或用 VS Code 的 nRF Terminal、PuTTY、SSCOM
 ```
 
 上电应该看到（没接的模块会提示 not found，不影响其他功能）：
@@ -328,7 +332,7 @@ save             ← 存储并重启
    ```
 
 3. 打印的键和按的不一样：看打印的行列号，把对应的行线或列线换一下。比如按“2”打印成 `'4' (row 2, column 1)`，说明 R1/R2 和 C1/C2 都接反了
-4. 有一整行或一整列都没反应：检查那根线，以及第 2 节对应的设置（P0 的列要关 VCOM1，P1.06/P1.07 要关 VCOM0 流控，P2.00/P2.03 要关外部存储）
+4. 有一整行或一整列都没反应：检查那根线，以及第 2 节对应的设置（P0 的列要关 VCOM0，P1.06/P1.07 要关 VCOM1 流控，P2.00/P2.03 要关外部存储）
 5. 输入 `123456#`：没下发密码时被拒——说明键盘到门锁逻辑是通的。`*` 清除已输入的数字，10 s 不按自动清除
 6. 第一次按键会唤醒键盘并打开 30 s 手机钥匙窗口
 
@@ -524,12 +528,12 @@ curl -X POST $P/api/locks/5a00000000010101/factory-reset -d '{"scope":"all"}'
 | 读卡器找到了但刷卡没反应 | 卡要贴近天线（1–3 cm）；`nfc` 看 errors 是否在涨；送的白卡有的是 125 kHz ID 卡，RC522 读不了，要用 13.56 MHz 的 IC 卡（M1 卡、校园卡、门禁卡） |
 | 刷卡时 DK 复位或读卡不稳 | RC522 开射频时电流约 100 mA，从 DK VDD 取电不够时，改用一个 AMS1117-3.3 模块从 5V 降压给 RC522 供电（GND 仍和 DK 共地） |
 | 键盘某个键打印的不对 | 行列线接错，按 6.6 节对照行列号换线 |
-| 键盘整行 / 整列没反应 | 那一行或列对应的 Board Configurator 设置（第 2 节）；P0 的三列关 VCOM1，P1.06/P1.07 关 VCOM0 流控，P2.00/P2.03 关外部存储 |
+| 键盘整行 / 整列没反应 | 那一行或列对应的 Board Configurator 设置（第 2 节）；P0 的三列关 VCOM0，P1.06/P1.07 关 VCOM1 流控，P2.00/P2.03 关外部存储 |
 | 一按键盘就乱打印很多键 | 列线（P0.00/02/03）和行线接反了，或者有两根线短路 |
 | 电机不转 | 先用 `motor engage` 单独测；电池盒开关、VM 是否 6 V、电池盒负极和 DK GND 是否接在一起、SLP 是否为高（或模块上的跳线是否插着） |
 | 喇叭没声音 | 用 `voice 1` 单独测；TF 卡里有没有 `MP3/0001.mp3`；VCC 是否接的 5V；RX 是否接在 P1.11 上并串了 1 kΩ；上电后等 3 s |
 | 门磁没反应 | 串口应该打印过 `door sensor connected (closed)`；万用表量门磁两根线，磁铁靠近时应该导通 |
-| 串口什么都没有 | 用的是不是第一个虚拟串口（VCOM0），115200；VCOM0 本身不要在 Board Configurator 里关掉 |
+| 串口什么都没有 | Board Configurator 里 VCOM1（P1.04–P1.07）必须开着，只关它的流控；两个串口都试一下，115200；打开串口后按 RESET 或敲 `info` 回车。不确定时先在 Board Configurator 里恢复默认，有输出了再按第 2 节逐项改 |
 | 一直广播、网关不连 | 见 [dk-lock-prototype.md 第 7 节](dk-lock-prototype.md#7-故障排查) |
 | 升级后一直停在旧版本，没有 APPLYING | 门没关好、反锁着门或电量不是“正常”、手机连着都会等；`status` 看 OTA 状态，verified 就是在等条件 |
 | `west flash` 后串口没有输出、反复重启 | 从没有 MCUboot 的旧固件升级过来时要整片擦除一次：`west flash -d build/lock54 --erase`，然后重新 `sim 1 1 1` + `save` |

@@ -13,15 +13,16 @@
  *   keypad rows R1..R4          P1.06 / P1.07 / P2.00 / P2.03  open drain
  *   keypad columns C1..C3       P0.00 / P0.02 / P0.03  pull-up
  *
- * Console: UARTE20 on P1.04 TX / P1.05 RX = the J-Link VCOM0, 115200 8N1,
+ * Console: UARTE20 on P1.04 TX / P1.05 RX = the J-Link VCOM1, 115200 8N1,
  * without flow control here, so its RTS/CTS pins P1.06/P1.07 are free.
  *
  * Board Configurator (nRF Connect for Desktop) before wiring:
  *   - VDD 3.3 V (the DK ships at 1.8 V; RC522, DRV8833, DFPlayer need 3.3 V)
  *   - external memory off: P2.00-P2.05 go to the P2 header instead of the
  *     on-board MX25R64 flash (the flash is removed from the devicetree below)
- *   - VCOM1 off: P0.00-P0.03 leave the interface MCU (UART30 is unused)
- *   - VCOM0 RTS/CTS (HWFC) off: P1.06/P1.07 leave the interface MCU
+ *   - VCOM0 off: P0.00-P0.03 leave the interface MCU (UART30 is unused)
+ *   - VCOM1 stays on (it carries the console), only its RTS/CTS (HWFC)
+ *     off: P1.06/P1.07 leave the interface MCU
  * P0.01 is left unused: a DevZone report has it stuck as an input on the DK.
  */
 /delete-node/ &mx25r64;
