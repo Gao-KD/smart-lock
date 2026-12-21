@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Gao-KD/smart-lock/common/slpgo/ble"
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
 )
@@ -253,9 +254,15 @@ func (c *Console) registerFeatures(mux *http.ServeMux) {
 			flags = slp.CredFAdmin
 		}
 		to := time.Now().Add(time.Duration(b.Hours) * time.Hour)
-		tok := slp.BLEToken(AppKey(c.Reg.Fleet, eui), eui, b.UserID, to, flags)
+		kApp := AppKey(c.Reg.Fleet, eui)
+		tok := slp.BLEToken(kApp, eui, b.UserID, to, flags)
+		// BLE edition (lock-protocol.md 11.3): the phone keeps token_pub and
+		// phone_key (K_ph) and answers the lock's CHALLENGE with OPEN.
+		pub := ble.PhonePub(b.UserID, to, flags)
 		c.AddEvent(eui, "cmd", fmt.Sprintf("平台给用户 %d 签发手机蓝牙钥匙 (有效至 %s)", b.UserID, to.Format("01-02 15:04")))
-		writeJSON(w, http.StatusOK, map[string]any{"token": strings.ToUpper(hex.EncodeToString(tok)), "valid_to": to})
+		writeJSON(w, http.StatusOK, map[string]any{"token": strings.ToUpper(hex.EncodeToString(tok)), "valid_to": to,
+			"lock": fmt.Sprintf("%016x", eui), "token_pub": hex.EncodeToString(pub),
+			"phone_key": hex.EncodeToString(ble.PhoneKey(kApp, eui, pub))})
 	}))
 }
 
