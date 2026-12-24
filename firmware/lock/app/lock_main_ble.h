@@ -42,8 +42,9 @@ typedef enum {
 } lock_input_t;
 
 typedef struct {
-    /* Keypad feedback: short beep per digit, backlight on KP_WAKE, off on
-     * idle (kp_actions is a set of kp_action_t bits). Optional. */
+    /* Keypad feedback beyond the key beep (that one is hal_prompt(HAL_PROMPT_KEY)):
+     * backlight on KP_WAKE, off on idle (kp_actions is a set of kp_action_t
+     * bits). Optional. */
     void (*keypad_feedback)(void *ctx, unsigned kp_actions);
     void (*log)(void *ctx, const char *msg);
 } lock_main_hooks_t;

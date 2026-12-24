@@ -12,6 +12,10 @@ typedef struct {
     int      clutch_fail_next;   /* >0: the next N clutch drives fail */
     hal_indication_t last_ind;
     int      ind_calls;
+    hal_prompt_t last_prompt;
+    uint8_t  last_prompt_type;
+    int      prompt_calls;
+    int      key_beeps;
     uint16_t battery_mv;
 } hal_host_state_t;
 

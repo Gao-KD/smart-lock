@@ -412,6 +412,53 @@ static slp_result_t execute(lock_app_t *a, const slp_app_hdr_t *h, const slp_app
     }
 }
 
+/* Voice / beep after a credential change, once per burst (LOCK_PROMPT_QUIET_MS). */
+static void prompt_once(lock_app_t *a, hal_prompt_t p, uint8_t cred_type)
+{
+    uint32_t now = hal_millis();
+    bool same = a->prompt_last == (uint8_t)(p + 1u) && a->prompt_last_type == cred_type &&
+                now - a->prompt_at_ms < LOCK_PROMPT_QUIET_MS;
+    a->prompt_last = (uint8_t)(p + 1u);
+    a->prompt_last_type = cred_type;
+    a->prompt_at_ms = now; /* a steady stream stays quiet until it pauses */
+    if (!same) {
+        hal_prompt(p, cred_type);
+    }
+}
+
+static void prompt_cred_change(lock_app_t *a, uint8_t cmd, const slp_app_reader_t *r, slp_result_t res)
+{
+    uint8_t type = 0;
+    switch (cmd) {
+    case SLP_CMD_CRED_ADD:
+        find_u8(r, SLP_TLV_CRED_TYPE, &type);
+        if (res == SLP_RESULT_OK) {
+            prompt_once(a, HAL_PROMPT_CRED_ADDED, type);
+        } else if (res == SLP_RESULT_FULL) {
+            prompt_once(a, HAL_PROMPT_CRED_FULL, type);
+        }
+        break;
+    case SLP_CMD_CRED_DEL:
+        find_u8(r, SLP_TLV_CRED_TYPE, &type);
+        if (res == SLP_RESULT_OK) {
+            prompt_once(a, HAL_PROMPT_CRED_DELETED, type);
+        }
+        break;
+    case SLP_CMD_USER_DEL:
+        if (res == SLP_RESULT_OK) {
+            prompt_once(a, HAL_PROMPT_USER_DELETED, 0);
+        }
+        break;
+    case SLP_CMD_CRED_CLEAR:
+        if (res == SLP_RESULT_OK) {
+            prompt_once(a, HAL_PROMPT_CREDS_CLEARED, 0);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 size_t lock_app_handle_command(lock_app_t *a, const uint8_t *req, size_t req_len,
                                uint8_t *rsp, size_t rsp_cap)
 {
@@ -432,6 +479,7 @@ size_t lock_app_handle_command(lock_app_t *a, const uint8_t *req, size_t req_len
         res = SLP_RESULT_DUPLICATE;
     } else {
         res = execute(a, &h, &r, &count);
+        prompt_cred_change(a, h.cmd, &r, res); /* not for retransmissions */
     }
 
     slp_app_writer_t w;

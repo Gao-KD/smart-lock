@@ -57,6 +57,7 @@ APP_SRC := \
   $(LOCK)/credential/offline_pwd.c \
   $(LOCK)/app/lock_app.c \
   $(LOCK)/app/lock_ota.c \
+  $(LOCK)/app/lock_voice.c \
   $(LOCK)/app/lock_main_ble.c \
   $(LOCK)/mac/lock_mac.c \
   $(LOCK)/ble/ble_link.c \

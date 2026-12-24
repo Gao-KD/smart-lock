@@ -45,6 +45,9 @@ extern "C" {
 
 /* LOG_SEQ is persisted in blocks so a reboot never reuses one. */
 #define LOCK_LOG_SEQ_BLOCK 64u
+/* Credential prompts (hal_prompt): the same prompt again within this long
+ * is not repeated, so a platform sync of many cards says it once. */
+#define LOCK_PROMPT_QUIET_MS 3000u
 
 /* Persisted lock state that survives a factory reset (LOCK_NVM_SYS). */
 typedef struct {
@@ -128,6 +131,9 @@ struct lock_app {
     uint32_t          clock_fixes;         /* beacon time corrections */
     /* v1.1 */
     bool              install_mode;        /* not bound: experience mode (4.2) */
+    uint8_t           prompt_last;         /* hal_prompt_t + 1 of the last credential prompt, 0 = none */
+    uint8_t           prompt_last_type;
+    uint32_t          prompt_at_ms;
     lock_sys_nv_t     sys;
     uint8_t           fw_ver[4];           /* FW_VER of this firmware */
     uint8_t           reset_cause;         /* RESET_CAUSE of the last boot */

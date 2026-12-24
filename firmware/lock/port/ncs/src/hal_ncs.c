@@ -22,6 +22,7 @@
 #include <zephyr/settings/settings.h>
 
 #include "board.h"
+#include "lock_voice.h"
 #include "console.h"
 #include "hal.h"
 #include "slp/secure.h"
@@ -95,6 +96,7 @@ int hal_clutch_drive(bool engage)
 /* ---------------- voice: DFPlayer Mini on UARTE21 (TX only) ---------------- */
 
 #define VOICE_GAP_MS 1800u /* one prompt is about a second; no BUSY line, so pace by time */
+#define VOICE_BEEP_MS 250u /* the key beep clip is under 0.1 s */
 #define VOICE_QUEUE  4
 
 static uint8_t voice_q[VOICE_QUEUE], voice_qn;
@@ -138,6 +140,29 @@ static void voice_poll(void)
     memmove(voice_q, voice_q + 1, --voice_qn);
     voice_send(0x12, track); /* play /MP3/<track>.mp3 */
     voice_next_at = now + VOICE_GAP_MS;
+}
+
+/* Key beep: played at once (it cuts a prompt that is still playing, as the
+ * user is typing), queued prompts carry on right after it. */
+static void voice_beep(void)
+{
+    uint32_t now = hal_millis();
+    if (voice_vol_pending || !device_is_ready(voice_uart)) return; /* module still reading its card */
+    voice_send(0x12, LOCK_VOICE_KEY);
+    if ((int32_t)(voice_next_at - (now + VOICE_BEEP_MS)) < 0) voice_next_at = now + VOICE_BEEP_MS;
+}
+
+void hal_prompt(hal_prompt_t p, uint8_t cred_type)
+{
+    if (p == HAL_PROMPT_KEY) {
+        voice_beep();
+        return;
+    }
+    uint8_t t = lock_voice_track(p, cred_type);
+    if (t) {
+        hal_ncs_voice(t);
+        LOG("prompt: track %u", t);
+    }
 }
 
 /* ---------------- indications ---------------- */

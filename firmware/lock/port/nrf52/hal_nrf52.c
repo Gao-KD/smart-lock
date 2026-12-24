@@ -19,6 +19,7 @@
 #include "console.h"
 #include "fds.h"
 #include "hal.h"
+#include "lock_voice.h"
 #include "nrf.h"
 #include "nrf_gpio.h"
 #include "nrf_sdh.h"
@@ -168,6 +169,31 @@ static void voice_poll(void)
     memmove(voice_q, voice_q + 1, --voice_qn);
     voice_send(0x12, track); /* play /MP3/<track>.mp3 */
     voice_next_at = now + VOICE_GAP_MS;
+}
+
+#define VOICE_BEEP_MS 250u /* the key beep clip is under 0.1 s */
+
+/* Key beep: played at once (cuts a prompt still playing: the user is
+ * typing); queued prompts carry on right after it. */
+static void voice_beep(void)
+{
+    uint32_t now = hal_millis();
+    if (voice_vol_pending) return; /* module still reading its card */
+    voice_send(0x12, LOCK_VOICE_KEY);
+    if ((int32_t)(voice_next_at - (now + VOICE_BEEP_MS)) < 0) voice_next_at = now + VOICE_BEEP_MS;
+}
+
+void hal_prompt(hal_prompt_t p, uint8_t cred_type)
+{
+    if (p == HAL_PROMPT_KEY) {
+        voice_beep();
+        return;
+    }
+    uint8_t t = lock_voice_track(p, cred_type);
+    if (t) {
+        hal_nrf52_voice(t);
+        LOG("prompt: track %u", t);
+    }
 }
 
 /* ---------------- indications ---------------- */

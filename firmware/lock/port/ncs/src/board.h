@@ -32,6 +32,7 @@
 #define VOICE_ALARM       4 /* 警报 */
 #define VOICE_UNBOUND     5 /* 门锁未绑定 */
 #define VOICE_CLOSED      6 /* 门已关 */
+/* Tracks 7.. are the hal_prompt clips: firmware/lock/app/lock_voice.h. */
 #define VOICE_DEFAULT_VOL 20 /* 0..30 */
 
 /* Same channel wiring as the EFR32 board (port/efr32/board.h). */

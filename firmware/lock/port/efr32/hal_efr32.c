@@ -163,6 +163,33 @@ static void leds(bool r, bool g, bool b)
     SET(LED_B, b);
 }
 
+/* Buzzer patterns for hal_prompt (the production board adds a voice IC
+ * later: map it with lock_voice_track() then). */
+void hal_prompt(hal_prompt_t p, uint8_t cred_type)
+{
+    (void)cred_type;
+    switch (p) {
+    case HAL_PROMPT_KEY:
+        beep(30, 2700);
+        break;
+    case HAL_PROMPT_CRED_ADDED:
+        beep(80, 2700);
+        sl_sleeptimer_delay_millisecond(60);
+        beep(80, 3200);
+        break;
+    case HAL_PROMPT_CRED_DELETED:
+    case HAL_PROMPT_USER_DELETED:
+    case HAL_PROMPT_CREDS_CLEARED:
+        beep(80, 3200);
+        sl_sleeptimer_delay_millisecond(60);
+        beep(80, 2700);
+        break;
+    case HAL_PROMPT_CRED_FULL:
+        beep(400, 2000);
+        break;
+    }
+}
+
 void hal_indicate(hal_indication_t ind)
 {
     switch (ind) {
