@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Gao-KD/smart-lock/common/slpgo/ble"
 	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
 	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
@@ -144,6 +145,7 @@ func (c *Console) IoTHandler(partner, operator string) (http.Handler, error) {
 
 	mux.HandleFunc("POST /mobile/v1/exchange", a.exchange)
 	mux.HandleFunc("POST /mobile/v1/key", a.mobile)
+	mux.HandleFunc("POST /mobile/v1/time", a.mobile)
 	mux.HandleFunc("POST /mobile/v1/status", a.mobile)
 	mux.HandleFunc("POST /mobile/v1/field", a.mobile)
 	mux.HandleFunc("POST /mobile/v1/prepare", a.mobile)
@@ -524,6 +526,7 @@ func (a *iotAPI) mobile(w http.ResponseWriter, r *http.Request) {
 		Lock  string   `json:"lock"`
 		Relay []string `json:"relay_up"`
 		Proof string   `json:"proof"`
+		Nonce string   `json:"nonce"`
 	}
 	if !strictBody(w, r, &b) {
 		return
@@ -575,13 +578,25 @@ func (a *iotAPI) mobile(w http.ResponseWriter, r *http.Request) {
 	}
 	open := p.action == "open" && r.URL.Path == "/mobile/v1/key"
 	service := p.role == "technician" && (r.URL.Path == "/mobile/v1/package" || r.URL.Path == "/mobile/v1/receipts")
-	if !open && !service {
+	clock := (p.action == "open" || p.role == "technician") && r.URL.Path == "/mobile/v1/time"
+	if !open && !service && !clock {
 		http.Error(w, "outside scope", 403)
 		return
 	}
 	appKey, ok := a.fl.AppKey(p.lock)
 	if !ok {
 		http.Error(w, "device key unavailable", 503)
+		return
+	}
+	if clock {
+		// Good for one connection of this lock only: the lock chose the nonce.
+		nonce, err := hex.DecodeString(b.Nonce)
+		if err != nil || len(nonce) != ble.PhNonceLen {
+			http.Error(w, "nonce", 400)
+			return
+		}
+		done = append(done, p.entry(r, "signed the time"))
+		writeJSON(w, 200, map[string]string{"lock": b.Lock, "time": hex.EncodeToString(ble.PhoneTime(appKey, p.lock, nonce, now))})
 		return
 	}
 	if r.URL.Path == "/mobile/v1/receipts" {

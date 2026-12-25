@@ -31,6 +31,7 @@ const (
 	spareID     = "5a00000000010102"
 	root        = "/iot/v1/locks/" + lockID
 	keyPath     = "/mobile/v1/key"
+	timePath    = "/mobile/v1/time"
 	packagePath = "/mobile/v1/package"
 	receiptPath = "/mobile/v1/receipts"
 	lockJSON    = `{"lock":"` + lockID + `"}`
@@ -259,11 +260,32 @@ func testActualPhone(t *testing.T, phone bool) {
 		t.Fatal(err)
 	}
 	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
-	actions := []string{"activate", "open", "inspect"}
+	// answer reads the phone's result and signs the time when it asks for it.
+	answer := func(token string, v any) (signed int) {
+		for {
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var ask struct{ Sign string }
+			if json.Unmarshal(raw, &ask); ask.Sign == "" {
+				if err := json.Unmarshal(raw, v); err != nil {
+					t.Fatal(err)
+				}
+				return signed
+			}
+			signed++
+			enc.Encode(b.req("POST", timePath, token, `{"lock":"`+lockID+`","nonce":"`+ask.Sign+`"}`, 200))
+		}
+	}
+	// The clock of the lock before each step: right, lost, or a day fast.
+	fast := time.Now().Add(24 * time.Hour).Unix()
+	clocks := []any{0, nil, 0, fast, fast}
+	actions := []string{"activate", "open", "open", "open", "inspect"}
 	if !phone {
 		actions = append(actions, "sync")
 	}
-	for _, action := range append(actions, "unbind") {
+	for step, action := range append(actions, "unbind") {
 		var token string
 		if action == "sync" {
 			const grant = `{"action":"grant","user_id":45,"kind":"card","uid":"aabbccdd","valid_to":"2035-01-01T00:00:00Z"}`
@@ -293,7 +315,11 @@ func testActualPhone(t *testing.T, phone bool) {
 			}
 			body = fmt.Sprintf(`{"lock":"%s","proof":"%s"}`, lockID, proof)
 		}
-		if err := enc.Encode(b.req("POST", path, token, body, 200)); err != nil {
+		pkg := b.req("POST", path, token, body, 200)
+		if step < len(clocks) && clocks[step] != nil {
+			pkg["clock"] = clocks[step]
+		}
+		if err := enc.Encode(pkg); err != nil {
 			t.Fatal(err)
 		}
 		if action == "open" {
@@ -301,15 +327,17 @@ func testActualPhone(t *testing.T, phone bool) {
 				Verified bool
 				Code     int
 			}
-			if err := dec.Decode(&v); err != nil || !v.Verified || v.Code != 0 {
-				t.Fatalf("open: %+v %v", v, err)
+			signed, want := answer(token, &v), 0
+			if clocks[step] != nil {
+				want = 1 // only when the lock's clock is wrong
+			}
+			if !v.Verified || v.Code != 0 || signed != want {
+				t.Fatalf("open %d: %+v, time signed %d times", step, v, signed)
 			}
 			continue
 		}
 		var up []string
-		if err := dec.Decode(&up); err != nil {
-			t.Fatal(err)
-		}
+		answer(token, &up)
 		data, _ := json.Marshal(map[string]any{"lock": lockID, "relay_up": up})
 		if action == "sync" && len(b.pub.batches) != 0 {
 			t.Fatal("submitted before lock receipt")
@@ -389,6 +417,13 @@ func TestIoTFieldAndRoles(t *testing.T) {
 	b.req("POST", root+"/tickets", testPartner, ticket("student", "status"), 403)
 	status := b.redeem(root+"/tickets", testPartner, ticket("warden", "status"))["session"].(string)
 	b.req("POST", "/mobile/v1/status", status, lockJSON, 200)
+	const nonce = `","nonce":"0001020304050607"}`
+	b.req("POST", timePath, status, `{"lock":"`+lockID+nonce, 403) // looks only, never at the door
+	b.req("POST", timePath, "", `{"lock":"`+lockID+nonce, 401)
+	resident := b.session("open")
+	b.req("POST", timePath, resident, `{"lock":"5a00000000010103`+nonce, 403)
+	b.req("POST", timePath, resident, lockJSON, 400)
+	b.req("POST", timePath, resident, `{"lock":"`+lockID+nonce, 200)
 	b.req("POST", keyPath, status, lockJSON, 403)
 	b.req("POST", packagePath, status, lockJSON, 403)
 	token := b.session("inspect")
