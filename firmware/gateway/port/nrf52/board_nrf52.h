@@ -27,7 +27,18 @@
 /* nRF5 SDK pin numbering: port 1 pin n is 32 + n (NRF_GPIO_PIN_MAP). */
 #define BOARD_P1(n) (32u + (n))
 
-#if defined(BOARD_PCA10056)
+#if defined(BOARD_SL_GW_A)
+
+/* E73-2G4M08S1C pad numbers in hardware/gateway. WIZ850io polled. */
+#define BOARD_NAME    "SL-GW-A (E73 nRF52840)"
+#define PIN_ETH_SCK   22          /* U1.34 */
+#define PIN_ETH_MOSI  20          /* U1.32 */
+#define PIN_ETH_MISO  BOARD_P1(0) /* U1.36 */
+#define PIN_ETH_CS    24          /* U1.35 */
+#define PIN_ETH_RST   BOARD_P1(2) /* U1.38 */
+#define PIN_LED_NET   13          /* U1.33 */
+
+#elif defined(BOARD_PCA10056)
 
 #define BOARD_NAME    "nRF52840 DK (PCA10056)"
 #define PIN_ETH_SCK   BOARD_P1(15)

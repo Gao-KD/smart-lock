@@ -100,9 +100,11 @@ static void config_save(void *ctx, const char *json, size_t n)
 static void leds(void)
 {
     nrf_gpio_pin_write(PIN_LED_NET, !(running && gw_app_online(&app)));
+#ifdef PIN_LED_CLOCK
     nrf_gpio_pin_write(PIN_LED_CLOCK, !(eth_unix_ms(gw_millis()) != 0));
     nrf_gpio_pin_write(PIN_LED_LOCKS, !(running && gw_ready_count(&app.gw) > 0));
     nrf_gpio_pin_write(PIN_LED_SETUP, running);
+#endif
 }
 
 /* ---------- start ---------- */
@@ -140,9 +142,11 @@ static void start_gateway(void)
 int main(void)
 {
     nrf_gpio_cfg_output(PIN_LED_NET);
+#ifdef PIN_LED_CLOCK
     nrf_gpio_cfg_output(PIN_LED_CLOCK);
     nrf_gpio_cfg_output(PIN_LED_LOCKS);
     nrf_gpio_cfg_output(PIN_LED_SETUP);
+#endif
     console_init();
     LOG("smart-lock BLE gateway, " BOARD_NAME " + W5500");
     uint32_t rr = NRF_POWER->RESETREAS;

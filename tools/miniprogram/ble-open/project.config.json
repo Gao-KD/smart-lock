@@ -1,7 +1,7 @@
 {
   "description": "智能门锁蓝牙开门测试（测试号真机预览用）",
   "projectname": "smartlock-ble-open",
-  "appid": "touristappid",
+  "appid": "wxa6ac470b969a3b47",
   "compileType": "miniprogram",
   "libVersion": "3.3.4",
   "setting": {
@@ -9,9 +9,33 @@
     "es6": true,
     "enhance": true,
     "minified": false,
-    "postcss": true
+    "postcss": true,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
   },
   "packOptions": {
-    "ignore": [{ "type": "folder", "value": "test" }]
-  }
+    "ignore": [
+      {
+        "value": "test",
+        "type": "folder"
+      }
+    ],
+    "include": []
+  },
+  "simulatorPluginLibVersion": {},
+  "editorSetting": {}
 }

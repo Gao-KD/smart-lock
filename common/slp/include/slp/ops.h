@@ -2,14 +2,15 @@
  * Protocol v1.1 additions (docs/ble/lock-protocol.md): device queries,
  * factory reset, OTA, the phone maintenance channel, time zone.
  * Go mirror: common/slpgo/slp/ops.go, common/slpgo/ble/maint.go.
- * The reference lock firmware does not implement these yet; the numbers are
- * the wire contract given to the lock firmware vendor.
+ * Also includes the optional phone-only installation command.
  */
 #ifndef SLP_OPS_H
 #define SLP_OPS_H
 
 /* Commands (downlink) and events (uplink), see slp/app.h for the rest. */
 #define SLP_CMD_CRED_QUERY    0x15u /* USER_ID -> COUNT; CRED_TYPE + CRED_ID -> OK / DENIED */
+#define SLP_CMD_PHONE_ONLY    0x33u /* provision via maintenance relay, no gateway */
+#define SLP_BIND_PHONE_ONLY   2u
 #define SLP_CMD_CONFIG_GET    0x32u /* -> every CFG_* value */
 #define SLP_CMD_OTA_BEGIN     0x41u /* OTA_ID, FW_VER, OTA_SIZE, OTA_HASH -> OTA_OFFSET, OTA_STATE */
 #define SLP_CMD_OTA_APPLY     0x42u /* OTA_ID [, UNIX_TIME] */
@@ -27,7 +28,7 @@
 #define SLP_TLV_RESET_CAUSE  0x1Fu /* u8 */
 #define SLP_TLV_AUTH_NO      0x20u /* u32, strictly increasing per lock */
 #define SLP_TLV_RESET_SCOPE  0x21u /* u8, SLP_RESET_* bits */
-#define SLP_TLV_BIND_STATE   0x22u /* u8, 0 install mode, 1 bound */
+#define SLP_TLV_BIND_STATE   0x22u /* u8, 0 install mode, 1 gateway, 2 phone-only */
 #define SLP_TLV_OTA_ID       0x28u /* u32 */
 #define SLP_TLV_OTA_SIZE     0x29u /* u32 */
 #define SLP_TLV_OTA_HASH     0x2Au /* 32 bytes SHA-256 */
@@ -74,6 +75,12 @@
 #define SLB_PH_RELAY_UP   0x06u
 #define SLB_PH_OTA_DATA   0x07u
 #define SLB_PH_OTA_ACK    0x08u
+/* Optional, backward-compatible phone transport. */
+#define SLB_PH_PART       0x09u /* tx id, offset, total, 1..16 bytes */
+#define SLB_PH_NEXT       0x0Au /* tx id, next offset (ACK or pull) */
+#define SLB_PH_FIELD      0x0Bu /* server challenge[16] */
+#define SLB_PH_FIELD_RSP  0x0Cu /* mode, AppMAC(K_app, EUI, "BFP"|mode|challenge)[8] */
+#define SLB_FIELD_MS      60000u
 #define SLB_TOKEN_F_MAINT 0x10u /* maintenance token: login, relay, OTA; does not unlock */
 
 #endif /* SLP_OPS_H */

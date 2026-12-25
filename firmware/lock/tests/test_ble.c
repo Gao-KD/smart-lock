@@ -171,7 +171,15 @@ static void f_adv(void *c, uint16_t ms, uint8_t allow, const uint8_t *d, size_t 
 }
 static void f_disc(void *c) { (void)c; fk.disconnects++; }
 static void f_params(void *c, uint16_t i, uint16_t lat, uint16_t to) { (void)c; (void)i; (void)to; fk.latency = lat; }
-static void f_bind(void *c, const ble_gw_t *g, uint8_t n) { (void)c; memcpy(fk.bound, g, n * sizeof(*g)); fk.nbound = n; }
+static bool binding_error;
+static int f_bind(void *c, const ble_gw_t *g, uint8_t n)
+{
+    (void)c;
+    if (binding_error) return -1;
+    if (n) memcpy(fk.bound, g, n * sizeof(*g));
+    fk.nbound = n;
+    return 0;
+}
 
 static const ble_node_ops_t ops = { .send = f_send, .adv = f_adv, .disconnect = f_disc,
                                     .conn_params = f_params, .persist_binding = f_bind };
@@ -1359,6 +1367,57 @@ static size_t maint_auth(const uint8_t pub[9], bool wrong, uint8_t out[SLB_PH_OP
     return SLB_PH_OPEN_LEN;
 }
 
+static void test_phone_only(void)
+{
+    static const uint8_t v[4] = { 1, 3, 0, 0 };
+    cur_ops = &ops_phone;
+    v11_boot(true, v, false);
+    hal_host.unix_time = 100;
+    uint8_t pub[9], a[SLB_PH_OPEN_LEN], m[1 + SLP_MAX_FRAME_LEN], np[8];
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 10), BLE_CONN_GATEWAY);
+    ble_node_install_to_phone(&node, 11);
+    make_pub(pub, 55, 300, SLB_TOKEN_F_MAINT);
+    maint_auth(pub, false, a);
+    ble_node_on_phone_rx(&node, a, sizeof(a), 12);
+    CHECK_EQ(node.phone, BLE_PH_MAINT);
+    slp_app_writer_t w;
+    slp_app_hdr_t h = { .cmd = SLP_CMD_PHONE_ONLY, .msg_id = 3021, .expires_at = 200 };
+    size_t sl;
+    binding_error = true;
+    slp_app_begin(&w, m + 1, SLP_MAX_FRAME_LEN, &h);
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m + 1, w.len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    m[0] = SLB_PH_RELAY_DOWN;
+    ble_node_on_phone_rx(&node, m, sl + 1, 13);
+    CHECK(app.install_mode && !node.link.phone_only && !fk.nbound);
+    binding_error = false;
+    h.msg_id++;
+    slp_app_begin(&w, m + 1, SLP_MAX_FRAME_LEN, &h);
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m + 1, w.len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    m[0] = SLB_PH_RELAY_DOWN;
+    ble_node_on_phone_rx(&node, m, sl + 1, 13);
+    CHECK_EQ(ph_rx[0], SLB_PH_RELAY_UP);
+    CHECK_EQ(fk.nbound, 1);
+    CHECK(!app.install_mode && node.link.phone_only && !node.link.ngw);
+    ble_gw_t stored = fk.bound[0];
+    v11_boot(false, v, false);
+    ble_node_bind(&node, &stored, 1, 20);
+    CHECK(!app.install_mode && !fk.adv_ms);
+    CHECK_EQ(ble_node_on_connect(&node, ADDR1, 22), BLE_CONN_REJECT);
+    CHECK(lock_app_access(&app, SLP_CRED_CARD_UID, v, 4) != SLP_RESULT_OK);
+    make_pub(pub, 42, 300, 0);
+    for (unsigned i = 0; i < 2; i++) {
+        hal_host.unix_time = i ? 150 : 0;
+        ble_node_phone_wake(&node, 30);
+        CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 31), BLE_CONN_PHONE);
+        phone_open(pub, ph_rx, false, a, np);
+        ble_node_on_phone_rx(&node, a, sizeof(a), 32);
+        CHECK_EQ(ph_rx[1], i ? SLP_RESULT_OK : SLP_RESULT_EXPIRED);
+        ble_node_on_phone_disconnect(&node, 33);
+    }
+    ble_node_bind(&node, NULL, 0, 40);
+    CHECK(app.install_mode && !node.link.phone_only && fk.adv_ms);
+}
+
 static void test_v11_maint_relay(void)
 {
     static const uint8_t v[4] = { 1, 2, 0, 7 };
@@ -1492,8 +1551,45 @@ static void test_v11_maint_relay(void)
     cur_ops = &ops;
 }
 
-int main(void)
+/* Integration test only. The JS mock supplies complete PHONE_RX writes.
+ * Emit one PHONE_TX notification per line, using the test keys above. */
+static int phone_pipe(void)
 {
+    static const uint8_t version[4] = {1, 3, 0, 0};
+    cur_ops = &ops_phone;
+    v11_boot(true, version, false);
+    hal_host.unix_time = 0;
+    char line[514];
+    uint32_t now = 1;
+    while (fgets(line, sizeof(line), stdin)) {
+        line[strcspn(line, "\r\n")] = 0;
+        ph_rx_len = 0;
+        if (!strcmp(line, "setup")) {
+            ble_node_maint_window(&node, now);
+        } else if (!strcmp(line, "connect")) {
+            ble_node_phone_wake(&node, now);
+            if (ble_node_on_connect(&node, PHONE_ADDR, now) == BLE_CONN_GATEWAY)
+                ble_node_install_to_phone(&node, now);
+        } else if (!strcmp(line, "disconnect")) {
+            ble_node_on_phone_disconnect(&node, now);
+        } else {
+            uint8_t in[256];
+            size_t n;
+            if (strlen(line) > 512 || strlen(line) % 2 || strspn(line, "0123456789abcdef") != strlen(line)) return 2;
+            unhex(line, in, &n);
+            ble_node_on_phone_rx(&node, in, n, now);
+        }
+        for (size_t i = 0; i < ph_rx_len; i++) printf("%02x", ph_rx[i]);
+        putchar('\n');
+        fflush(stdout);
+        now += 10;
+    }
+    return unit_failures != 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--phone-pipe")) return phone_pipe();
     printf("ble tests\n");
     RUN(test_link_adv_tiers);
     RUN(test_link_primary_window_and_backup);
@@ -1513,6 +1609,7 @@ int main(void)
     RUN(test_v11_factory_reset);
     RUN(test_v11_ota);
     RUN(test_v11_ota_rollback_and_bad_hash);
+    RUN(test_phone_only);
     RUN(test_v11_maint_relay);
     UNIT_DONE();
 }

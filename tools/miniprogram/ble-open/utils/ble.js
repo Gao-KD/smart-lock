@@ -2,13 +2,18 @@
 // (docs/ble/lock-protocol.md 11.4): connect, subscribe PHONE_TX only,
 // answer the CHALLENGE with OPEN, verify the RESULT receipt.
 const p = require('./proto.js');
+const packet = require('./packet');
 
-function call(fn, opts) {
+function call(fn, opts, timeout = 12000) {
   return new Promise((resolve, reject) => {
-    fn(Object.assign({}, opts, {
-      success: resolve,
-      fail: (e) => reject(new Error(bleError(e))),
-    }));
+    if (typeof fn !== 'function') return reject(new Error('微信版本不支持此蓝牙功能'));
+    const timer = setTimeout(() => reject(new Error('蓝牙操作超时，请先核对门锁状态')), timeout);
+    try {
+      fn(Object.assign({}, opts, {
+        success: value => { clearTimeout(timer); resolve(value); },
+        fail: e => { clearTimeout(timer); reject(new Error(bleError(e))); },
+      }));
+    } catch (e) { clearTimeout(timer); reject(e); }
   });
 }
 
@@ -61,7 +66,12 @@ async function startScan(onLock) {
   };
   wx.onBluetoothDeviceFound(handler);
   // No service filter: the advertisement carries manufacturer data only.
-  await call(wx.startBluetoothDevicesDiscovery, { allowDuplicatesKey: true, powerLevel: 'high', interval: 0 });
+  try {
+    await call(wx.startBluetoothDevicesDiscovery, { allowDuplicatesKey: true, powerLevel: 'high', interval: 0 });
+  } catch (e) {
+    if (wx.offBluetoothDeviceFound) wx.offBluetoothDeviceFound(handler);
+    throw e;
+  }
   return async () => {
     if (wx.offBluetoothDeviceFound) wx.offBluetoothDeviceFound(handler);
     try { await call(wx.stopBluetoothDevicesDiscovery, {}); } catch (e) { /* not scanning */ }
@@ -69,12 +79,13 @@ async function startScan(onLock) {
 }
 
 // Waits up to ms for a lock with this EUI whose phone window is open.
-async function findLock(eui, ms, log) {
+async function findLock(eui, ms, log, setup = false) {
   let seenClosed = false;
   let done;
   const found = new Promise((resolve) => { done = resolve; });
   const stop = await startScan((l) => {
     if (l.eui !== eui) return;
+    if (setup && (!l.setup || !l.small || !l.phone)) return;
     if (!l.phone && !l.unbound) {
       if (!seenClosed) log(`看到锁 ${eui}，但手机窗口没开（flags ${l.flags.toString(16)}），请碰一下键盘`);
       seenClosed = true;
@@ -89,24 +100,35 @@ async function findLock(eui, ms, log) {
   return l;
 }
 
-function randomBytes(n) {
-  return new Promise((resolve) => {
-    if (wx.getRandomValues) {
-      wx.getRandomValues({
-        length: n,
-        success: (r) => resolve(new Uint8Array(r.randomValues)),
-        fail: () => resolve(weakRandom(n)),
-      });
-    } else {
-      resolve(weakRandom(n));
+// Only an allocated mainboard with a fresh indoor-button advertisement
+// can be selected. Never choose the strongest signal in a corridor.
+async function findServiceBoard(allowed, ms = 3500) {
+  const seen = new Map();
+  const stop = await startScan(device => {
+    if (device.setup && device.small && device.phone && allowed.includes(device.eui)) {
+      seen.set(device.deviceId + '/' + device.eui, device);
     }
   });
+  try { await sleep(ms); } finally { await stop(); }
+  if (!seen.size) throw new Error('未发现工单指定主板，请短按室内设置键再搜索，并确认固件支持现场核验');
+  if (seen.size !== 1) throw new Error('有多块主板同时处于维修状态，请只保留目标板后重试');
+  return seen.values().next().value;
 }
-function weakRandom(n) {
-  // Test tool only: base libraries before 2.22 have no wx.getRandomValues.
-  const b = new Uint8Array(n);
-  for (let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
-  return b;
+
+function randomBytes(n) {
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(new Error('无法获取安全随机数，请升级微信后重试'));
+    if (!wx.getRandomValues) return fail();
+    wx.getRandomValues({
+      length: n,
+      success: (r) => {
+        const bytes = new Uint8Array(r.randomValues);
+        if (bytes.length === n) resolve(bytes);
+        else fail();
+      },
+      fail,
+    });
+  });
 }
 
 // Notification queue for PHONE_TX.
@@ -145,60 +167,96 @@ function notifyQueue(deviceId) {
   };
 }
 
-// key: {lock, token_pub, phone_key} as the platform's ble-key returns it.
-async function openDoor(deviceId, key, log) {
-  const eui = key.lock.toLowerCase();
-  const pub = p.hexToBytes(key.token_pub);
-  const kph = p.hexToBytes(key.phone_key);
-  const sys = wx.getSystemInfoSync ? wx.getSystemInfoSync() : { platform: '' };
-  const t0 = Date.now();
-  const ms = () => `${Date.now() - t0} ms`;
+// The legacy firmware cannot reassemble small packets. Never assume that
+// a requested MTU was negotiated, or that an oversized write will fail fast.
+async function legacyCapacity(deviceId, required) {
+  const sys = wx.getDeviceInfo ? wx.getDeviceInfo() : (wx.getSystemInfoSync ? wx.getSystemInfoSync() : {});
+  if (sys.platform === 'android' && wx.setBLEMTU) {
+    try { await call(wx.setBLEMTU, { deviceId, mtu: Math.max(64, required + 3) }, 2000); }
+    catch (_) { /* read the actual link below */ }
+  }
+  let mtu = 23;
+  if (wx.getBLEMTU) {
+    try {
+      const info = await call(wx.getBLEMTU, { deviceId, writeType: 'writeNoResponse' }, 2000);
+      if (Number.isInteger(info.mtu) && info.mtu >= 23) mtu = info.mtu;
+    } catch (_) { /* default only */ }
+  }
+  if (mtu - 3 < required) {
+    throw new Error('当前蓝牙单包仅能传 ' + (mtu - 3) + ' 字节，请升级门锁分包固件');
+  }
+  return mtu - 3;
+}
 
-  log(`连接 ${deviceId} …`);
+async function transact(device, key, log, maintenance) {
+  const deviceId = typeof device === 'string' ? device : device.deviceId;
+  const small = device.small === true;
+  const eui = key.lock.toLowerCase();
+  const probe = key.probe ? p.hexToBytes(key.probe) : null;
+  if (probe && (!small || !device.setup || probe.length !== 17 || probe[0] !== 11)) {
+    throw new Error('请在主板上短按室内设置键');
+  }
+  const pub = probe ? null : p.hexToBytes(key.token_pub);
+  const kph = probe ? null : p.hexToBytes(key.phone_key);
+  if (!probe && (pub.length !== 9 || kph.length !== 16 || pub[8] !== (maintenance ? 0x10 : 0))) {
+    throw new Error('授权格式或用途不符');
+  }
+  log('连接门锁');
   await call(wx.createBLEConnection, { deviceId, timeout: 10000 });
-  log(`已连接 (${ms()})`);
   const q = notifyQueue(deviceId);
   try {
-    if (sys.platform === 'android') {
-      // OPEN is 26 bytes, more than the default 20: ask for a bigger ATT MTU.
-      // iOS negotiates by itself.
-      try {
-        const r = await call(wx.setBLEMTU, { deviceId, mtu: 64 });
-        log(`MTU ${r.mtu || 64}`);
-      } catch (e) {
-        log(`设置 MTU 失败：${e.message}（继续试）`);
-      }
-    }
+    const capacity = small ? 20 : await legacyCapacity(deviceId, maintenance ? 128 : 26);
     await call(wx.getBLEDeviceServices, { deviceId });
     const chars = await call(wx.getBLEDeviceCharacteristics, { deviceId, serviceId: p.SERVICE });
-    const ids = chars.characteristics.map((c) => c.uuid.toUpperCase());
-    if (ids.indexOf(p.PHONE_TX) < 0 || ids.indexOf(p.PHONE_RX) < 0) throw new Error('锁上没有 PHONE_RX/PHONE_TX 特征值');
-    // Only PHONE_TX: subscribing to it first is what makes this a phone connection (11.2).
+    const ids = chars.characteristics.map(c => c.uuid.toUpperCase());
+    if (!ids.includes(p.PHONE_TX) || !ids.includes(p.PHONE_RX)) throw new Error('门锁不支持手机服务');
     await call(wx.notifyBLECharacteristicValueChange, {
       deviceId, serviceId: p.SERVICE, characteristicId: p.PHONE_TX, state: true, type: 'notification',
     });
-    log(`已订阅 PHONE_TX，等 CHALLENGE (${ms()})`);
-
     const ch = p.parseChallenge(await q.expect(p.PH_CHALLENGE, 5000, log));
-    if (!ch) throw new Error('CHALLENGE 格式不对');
-    log(`CHALLENGE ver ${ch.ver} lock ${ch.eui} nonce_l ${p.bytesToHex(ch.nonceL)}`);
-    if (ch.eui !== eui) throw new Error(`连上的锁是 ${ch.eui}，钥匙是给 ${eui} 的`);
-
+    if (!ch || ch.eui !== eui) throw new Error('蓝牙设备与授权门锁不符');
+    // Avoid immediately writing after enabling notifications on Android.
+    await sleep(80);
+    const send = async bytes => {
+      await call(wx.writeBLECharacteristicValue, {
+        deviceId, serviceId: p.SERVICE, characteristicId: p.PHONE_RX,
+        value: bytes.slice().buffer, writeType: 'writeNoResponse',
+      }, 2500);
+      return q.next(2500);
+    };
+    if (probe) {
+      const reply = await send(probe);
+      if (reply.length !== 10 || reply[0] !== 12) throw new Error('主板未确认现场操作');
+      return p.bytesToHex(reply);
+    }
     const nonceP = await randomBytes(8);
-    const open = p.phoneOpen(kph, eui, pub, ch.nonceL, nonceP);
-    log(`发 OPEN ${open.length} 字节`);
-    await call(wx.writeBLECharacteristicValue, {
-      deviceId, serviceId: p.SERVICE, characteristicId: p.PHONE_RX,
-      value: open.buffer, writeType: 'writeNoResponse',
-    });
-    const r = p.checkResult(await q.expect(p.PH_RESULT, 5000, log), kph, eui, ch.nonceL, nonceP);
-    if (!r) throw new Error('RESULT 格式不对');
-    log(`RESULT ${r.name} (${ms()})`);
-    return r;
+    const login = (maintenance ? p.maintAuth : p.phoneOpen)(kph, eui, pub, ch.nonceL, nonceP);
+    let id = 1;
+    const r = p.checkResult(await packet.exchange(send, login, id, small, capacity), kph, eui, ch.nonceL, nonceP);
+    if (!r) throw new Error('门锁回执格式不符');
+    if (!maintenance) return r;
+    if (!r.verified || r.code !== 0) throw new Error('维修认证失败，请检查工单和锁时间');
+    const receipts = [];
+    for (const cmd of key.messages) {
+      const down = p.hexToBytes(cmd.relay_down);
+      if (down.length > 128 || down[0] !== 5) throw new Error('维修指令格式不符');
+      log(cmd.name);
+      const up = await packet.exchange(send, down, ++id, small, capacity);
+      if (up.length < 22 || up[0] !== 6 || up[5] !== 0x80 ||
+          new DataView(up.buffer, up.byteOffset).getUint32(6, true) !== cmd.msg_id) {
+        throw new Error('回执与工单不匹配');
+      }
+      receipts.push(p.bytesToHex(up));
+    }
+    return receipts;
   } finally {
     q.close();
-    try { await call(wx.closeBLEConnection, { deviceId }); } catch (e) { /* the lock may have hung up first */ }
+    try { await call(wx.closeBLEConnection, { deviceId }, 2000); } catch (_) { /* already closed */ }
   }
 }
 
-module.exports = { openAdapter, closeAdapter, startScan, findLock, openDoor, sleep };
+const openDoor = (device, key, log) => transact(device, key, log, false);
+const maintain = (device, pkg, log) => transact(device, pkg, log, true);
+const prove = (device, challenge, log) => transact(device, challenge, log, true);
+
+module.exports = { openAdapter, closeAdapter, startScan, findLock, findServiceBoard, openDoor, maintain, prove, sleep };

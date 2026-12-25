@@ -318,3 +318,82 @@ func TestImportFromPythonTool(t *testing.T) {
 		t.Fatal("gateway secrets")
 	}
 }
+
+func TestServiceReplacement(t *testing.T) {
+	w := newWorld(t)
+	w.importN(1, 2)
+	a, b := eu(lockEUI(1)), eu(lockEUI(2))
+	d, err := w.f.InstallPhone(a, "A", 1, "101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := w.f.FinishService(d, "activate", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.f.FinishService(old, "replace", eu(gwEUI(1))); err == nil {
+		t.Fatal("gateway used as spare")
+	}
+	next, err := w.f.FinishService(old, "replace", b)
+	if err != nil || next.Room != "101" || !next.PhoneOnly || next.State != StateInstalled {
+		t.Fatal(next, err)
+	}
+	id, err := w.f.NextID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.open()
+	id2, err := w.f.NextID()
+	if err != nil || id2 <= id {
+		t.Fatal(id, id2, err)
+	}
+	if _, err = w.f.FinishService(old, "replace", b); err == nil {
+		t.Fatal("stale receipt accepted")
+	}
+	if _, err = w.f.FinishService(next, "activate", 0); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, _ := w.f.Device(a); d.Room != "" || d.State != StateRegistered {
+		t.Fatal(d)
+	}
+}
+
+func TestServiceReplacementGateway(t *testing.T) {
+	w := newWorld(t)
+	w.importN(1, 2)
+	a, b := eu(lockEUI(1)), eu(lockEUI(2))
+	g, err := w.f.InstallGateway(eu(gwEUI(1)), "A", 1, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := w.f.InstallLock(a, "A", 1, "101", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := w.f.FinishService(d, "activate", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := w.f.FinishService(old, "replace", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.open()
+	cfg, _, err := w.f.GatewayConfig(g.ID)
+	if err != nil || !next.AwaitingTech || len(cfg.Locks) != 0 || w.f.Listed(b, g.ID) {
+		t.Fatal("premature auto-binding", err)
+	}
+	if _, err = w.f.Assign(b, g.ID, "", false); err == nil {
+		t.Fatal("reassigned mid-order")
+	}
+	if reqs, err := w.f.BindingRequests(b, g.ID); err != nil || len(reqs) != 1 {
+		t.Fatal("missing mobile CONFIG", err)
+	}
+	if _, err = w.f.FinishService(next, "activate", 0); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err = w.f.GatewayConfig(g.ID)
+	if err != nil || len(cfg.Locks) != 1 || !w.f.Listed(b, g.ID) || w.f.Listed(a, g.ID) {
+		t.Fatal("wrong post-activation list", err)
+	}
+}

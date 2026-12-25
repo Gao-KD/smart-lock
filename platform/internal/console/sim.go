@@ -33,7 +33,7 @@ func (r Registry) Lock(_ context.Context, eui uint64) (dispatch.LockInfo, error)
 	if !ok || b != r.Layout.Building || f < 1 || f > r.Layout.Floors || room < 1 || room > r.Layout.Rooms {
 		if r.Fleet != nil {
 			if gw, ok := r.Fleet.LockRoute(eui); ok {
-				if g, ok := r.Routes.Get(eui); ok {
+				if g, ok := r.Routes.Get(eui); ok && r.Fleet.Listed(eui, g) {
 					gw = g
 				}
 				if gw == "" {
@@ -129,7 +129,10 @@ func gatewayEUI(id string) (uint64, error) {
 // Sealer: real AES-128-CCM* end-to-end encryption. Fleet devices use their
 // imported keys (production); the simulated building derives its keys from
 // the simulation master key.
-type Sealer struct{ Fleet *fleet.Fleet }
+type Sealer struct {
+	Fleet     *fleet.Fleet
+	FleetOnly bool
+}
 
 // AppKey of a lock: imported, or the simulator's.
 func AppKey(fl *fleet.Fleet, eui uint64) []byte {
@@ -142,6 +145,14 @@ func AppKey(fl *fleet.Fleet, eui uint64) []byte {
 }
 
 func (s Sealer) Seal(_ context.Context, eui uint64, cmd uint8, msgID uint32, exp time.Time, tlv []byte) ([]byte, error) {
+	if s.FleetOnly {
+		if s.Fleet != nil {
+			if k, ok := s.Fleet.AppKey(eui); ok {
+				return slp.SealDownRaw(k, eui, cmd, msgID, uint32(exp.Unix()), tlv), nil
+			}
+		}
+		return nil, errors.New("fleet lock key unavailable")
+	}
 	return slp.SealDownRaw(AppKey(s.Fleet, eui), eui, cmd, msgID, uint32(exp.Unix()), tlv), nil
 }
 
@@ -150,6 +161,9 @@ func (s Sealer) SealGroup(_ context.Context, _, gateway string, _ uint16, cmd ui
 		if k, ge, ok := s.Fleet.GroupAppKey(gateway); ok {
 			return slp.SealDownRaw(k, ge, cmd, msgID, uint32(exp.Unix()), tlv), nil
 		}
+	}
+	if s.FleetOnly {
+		return nil, errors.New("fleet gateway key unavailable")
 	}
 	ge, err := gatewayEUI(gateway)
 	if err != nil {

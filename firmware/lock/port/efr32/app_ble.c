@@ -58,7 +58,7 @@ typedef struct {
     bool    on;
     uint8_t n;
     uint8_t len[TX_HOLD];
-    uint8_t d[TX_HOLD][SLP_MAX_FRAME_LEN];
+    uint8_t d[TX_HOLD][SLP_MAX_FRAME_LEN + 1u];
 } tx_hold_t;
 static tx_hold_t gw_tx, ph_tx, new_tx;
 static uint8_t new_conn = NO_CONN; /* connection being opened */
@@ -67,7 +67,7 @@ static void tx_send(tx_hold_t *h, uint8_t conn, uint16_t attr, const uint8_t *d,
 {
     if (h->on) {
         (void)sl_bt_gatt_server_send_notification(conn, attr, n, d);
-    } else if (h->n < TX_HOLD && n <= SLP_MAX_FRAME_LEN) {
+    } else if (h->n < TX_HOLD && n <= sizeof(h->d[0])) {
         memcpy(h->d[h->n], d, n);
         h->len[h->n++] = (uint8_t)n;
     }
@@ -159,14 +159,14 @@ static void op_persist_txctr(void *ctx, uint32_t v)
     (void)hal_nvm_write(BOARD_NVM_TXCTR, &v, sizeof(v));
 }
 
-static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
+static int op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
 {
     (void)ctx;
     binding_nvm_t b;
     memset(&b, 0, sizeof(b));
     b.n = n > SLB_MAX_GW ? SLB_MAX_GW : n;
-    memcpy(b.gw, gws, b.n * sizeof(ble_gw_t));
-    (void)hal_nvm_write(BOARD_NVM_BLE_BINDING, &b, sizeof(b));
+    if (gws && b.n) memcpy(b.gw, gws, b.n * sizeof(ble_gw_t));
+    return hal_nvm_write(BOARD_NVM_BLE_BINDING, &b, sizeof(b));
 }
 
 static void op_log(void *ctx, const char *msg)
@@ -374,6 +374,14 @@ void sl_bt_on_event(sl_bt_msg_t *evt)
         const sl_bt_evt_gatt_server_characteristic_status_t *e = &evt->data.evt_gatt_server_characteristic_status;
         if (e->status_flags != sl_bt_gatt_server_client_config) break;
         bool on = (e->client_config_flags & sl_bt_gatt_notification) != 0;
+        if (on && e->connection == gw_conn && ph_conn == NO_CONN && !gw_tx.on &&
+            e->characteristic == gattdb_slb_phone_tx && ble_node_install_pending(&lm.node)) {
+            ph_conn = gw_conn;
+            gw_conn = NO_CONN;
+            memset(&gw_tx, 0, sizeof(gw_tx));
+            memset(&ph_tx, 0, sizeof(ph_tx));
+            ble_node_install_to_phone(&lm.node, now);
+        }
         if (e->characteristic == gattdb_slb_tx && e->connection == gw_conn) {
             tx_subscribed(&gw_tx, gw_conn, gattdb_slb_tx, on);
         } else if (e->characteristic == gattdb_slb_phone_tx && e->connection == ph_conn) {

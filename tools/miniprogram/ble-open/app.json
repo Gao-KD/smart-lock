@@ -1,7 +1,7 @@
 {
-  "pages": ["pages/index/index"],
+  "pages": ["pages/access/access"],
   "window": {
-    "navigationBarTitleText": "蓝牙开门测试",
+    "navigationBarTitleText": "校园门禁",
     "navigationBarBackgroundColor": "#ffffff",
     "navigationBarTextStyle": "black",
     "backgroundColor": "#f5f5f5"

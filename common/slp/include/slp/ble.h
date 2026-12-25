@@ -84,6 +84,8 @@ enum {
 #define SLB_ADV_F_LOW_BATT 0x04u
 #define SLB_ADV_F_RETURN   0x08u /* lock left a backup to return to its primary */
 #define SLB_ADV_F_UNBOUND  0x10u /* factory state: install mode, see below */
+#define SLB_ADV_F_SMALL    0x40u /* phone supports the 20-byte transport */
+#define SLB_ADV_F_SETUP    0x80u /* indoor button pressed, field proof available */
 #define SLB_ADV_F_PHONE    0x20u /* someone touched the keypad: a phone key may connect now */
 
 typedef struct {

@@ -1,6 +1,7 @@
 # BLE gateway firmware (Nordic DK + W5500), arm-none-eabi-gcc, nRF5 SDK 17.1.x.
 #
 #   BOARD=pca10056  nRF52840 DK, S140 v7.2.0, 20 links (default)
+#   BOARD=sl-gw-a  SL-GW-A EVT, E73 + WIZ850io, LFRC, S140 v7.2.0
 #   BOARD=pca10040  nRF52 DK (nRF52832), S132 v7.2.0, 15 links
 #
 #   make SDK=$HOME/nRF5_SDK_17.1.1_8173c8a IOLIB=$HOME/ioLibrary_Driver
@@ -22,7 +23,12 @@ override IOLIB := $(patsubst ~/%,$(HOME)/%,$(patsubst ~,$(HOME),$(IOLIB)))
 CROSS  ?= arm-none-eabi-
 ROOT   := ../../../..
 
-ifeq ($(BOARD),pca10056)
+SDK_BOARD := $(BOARD)
+ifeq ($(BOARD),sl-gw-a)
+SDK_BOARD := pca10056
+endif
+
+ifeq ($(SDK_BOARD),pca10056)
 # nRF52840: 256 KB RAM. 20 is the S140 maximum; 30 list entries = 13
 # primaries + 7 taken over from a neighbour + spare backups.
 LINKS     ?= 20
@@ -31,6 +37,9 @@ OUTBOX    ?= 16384
 SD        := s140
 SD_HEX    := s140_nrf52_7.2.0_softdevice.hex
 CHIP_DEFS := -DNRF52840_XXAA -DBOARD_PCA10056 -DS140
+ifeq ($(BOARD),sl-gw-a)
+CHIP_DEFS += -DBOARD_SL_GW_A
+endif
 STARTUP   := gcc_startup_nrf52840.S
 SYSTEM    := system_nrf52840.c
 LDSCRIPT  := gw_nrf52840.ld
@@ -47,7 +56,7 @@ STARTUP   := gcc_startup_nrf52.S
 SYSTEM    := system_nrf52.c
 LDSCRIPT  := gw_nrf52.ld
 else
-$(error BOARD must be pca10056 (nRF52840 DK) or pca10040 (nRF52 DK))
+$(error BOARD must be sl-gw-a, pca10056 (nRF52840 DK) or pca10040 (nRF52 DK))
 endif
 KEYS   := $(shell expr $(MAX_LOCKS) + 4)
 
@@ -55,7 +64,7 @@ OUT    := build/$(BOARD)
 TARGET := $(OUT)/smartlock_gw_$(BOARD)
 
 SOFTDEVICE_HEX := $(SDK)/components/softdevice/$(SD)/hex/$(SD_HEX)
-SDK_CONFIG_SRC := $(SDK)/examples/ble_central/ble_app_multilink_central/$(BOARD)/$(SD)/config/sdk_config.h
+SDK_CONFIG_SRC := $(SDK)/examples/ble_central/ble_app_multilink_central/$(SDK_BOARD)/$(SD)/config/sdk_config.h
 SDK_CONFIG     := config/$(BOARD)/sdk_config.h
 
 APP_SRC := \

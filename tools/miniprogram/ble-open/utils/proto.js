@@ -79,6 +79,12 @@ function appMac(key, euiHex, msg) {
 }
 
 // OPEN (11.4): 02 | pub | nonce_p | app_mac(K_ph, EUI, "BKO"|pub|nonce_l|nonce_p)
+function maintAuth(kph, euiHex, pub, nonceL, nonceP) {
+  if (pub.length !== 9 || pub[8] !== 0x10) throw new Error('工单授权类型不匹配');
+  const proof = appMac(kph, euiHex, concat(ascii('BKM'), pub, nonceL, nonceP));
+  return concat(Uint8Array.of(4), pub, nonceP, proof);
+}
+
 function phoneOpen(kph, euiHex, pub, nonceL, nonceP) {
   const proof = appMac(kph, euiHex, concat(ascii('BKO'), pub, nonceL, nonceP));
   return concat(Uint8Array.of(PH_OPEN), pub, nonceP, proof);
@@ -91,7 +97,7 @@ function resultMac(kph, euiHex, result, nonceL, nonceP) {
 
 // CHALLENGE: 01 | ver | EUI u64 LE | nonce_l[8]
 function parseChallenge(d) {
-  if (d.length !== 18 || d[0] !== PH_CHALLENGE) return null;
+  if (d.length !== 18 || d[0] !== PH_CHALLENGE || d[1] !== 1) return null;
   return { ver: d[1], eui: euiFromLE(d.subarray(2, 10)), nonceL: d.slice(10, 18) };
 }
 
@@ -114,6 +120,8 @@ function parseAdv(buf) {
   if (d.length !== 18 || d[0] !== 0x01) return null;
   return {
     flags: d[1],
+    small: (d[1] & 0x40) !== 0,
+    setup: (d[1] & 0x80) !== 0,
     phone: (d[1] & ADV_FLAG_PHONE) !== 0,
     unbound: (d[1] & 0x10) !== 0,
     eui: euiFromLE(d.subarray(2, 10)),
@@ -128,6 +136,6 @@ function parsePub(pub) {
 
 module.exports = {
   SERVICE, PHONE_RX, PHONE_TX, PH_CHALLENGE, PH_RESULT, RESULTS,
-  hexToBytes, bytesToHex, appMac, phoneOpen, resultMac,
+  hexToBytes, bytesToHex, appMac, phoneOpen, maintAuth, resultMac,
   parseChallenge, checkResult, parseAdv, parsePub, euiToLE,
 };

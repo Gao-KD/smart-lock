@@ -37,4 +37,8 @@ const adv = p.parseAdv(new Uint8Array([0xff, 0xff, 1, 0x20, ...p.euiToLE('5a0000
 assert.ok(adv.phone && adv.eui === '5a00000000010101');
 assert.deepStrictEqual(p.parsePub(pub), { userId: 0x015f91, validTo: 0x692e9c80, flags: 0x10 });
 
+assert.strictEqual(hex(p.maintAuth(kph, EUI, pub, nl, np)),
+  '04915f0100809c2e6910b0b1b2b3b4b5b6b7aa95b3847d592dc6');
+assert.throws(() => p.maintAuth(kph, EUI, new Uint8Array(9), nl, np));
+assert.strictEqual(p.parseChallenge(new Uint8Array([1, 2, ...p.euiToLE(EUI), ...nl])), null);
 console.log('ok');

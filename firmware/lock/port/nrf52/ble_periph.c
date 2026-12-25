@@ -14,13 +14,14 @@
 #include "hal.h"
 #include "nrf_sdh.h"
 #include "nrf_sdh_ble.h"
+#include "nrf_soc.h"
 #include "slp/ble.h"
 
 #define CONN_TAG      1
 #define OBSERVER_PRIO 3
 #define ATT_MTU       247u
 #define RX_MAX        244u /* characteristic value length, as on EFR32 (gatt_configuration.btconf) */
-#define PHONE_MAX     32u
+#define PHONE_MAX     (SLP_MAX_FRAME_LEN + 1u) /* RELAY opcode plus one full frame */
 #define NO_CONN       BLE_CONN_HANDLE_INVALID
 
 /* 5a1b0000-8f2c-4b6e-9d3a-6c0e5b7a1f00, little endian (SLB_UUID_BASE) */
@@ -47,7 +48,7 @@ typedef struct {
     bool    on;
     uint8_t n;
     uint8_t len[TX_HOLD];
-    uint8_t d[TX_HOLD][SLP_MAX_FRAME_LEN];
+    uint8_t d[TX_HOLD][PHONE_MAX];
 } tx_hold_t;
 static tx_hold_t gw_tx, ph_tx, new_tx;
 
@@ -68,7 +69,7 @@ static void tx_send(tx_hold_t *h, uint16_t conn, uint16_t handle, const uint8_t 
 {
     if (h->on) {
         notify(conn, handle, d, n);
-    } else if (h->n < TX_HOLD && n <= SLP_MAX_FRAME_LEN) {
+    } else if (h->n < TX_HOLD && n <= sizeof(h->d[0])) {
         memcpy(h->d[h->n], d, n);
         h->len[h->n++] = (uint8_t)n;
     }
@@ -92,7 +93,7 @@ typedef struct {
     uint8_t  addr[6];
     uint8_t  len;
     uint8_t  reason;
-    uint8_t  d[SLP_MAX_FRAME_LEN];
+    uint8_t  d[PHONE_MAX];
 } qevt_t;
 #define QLEN 8u
 static qevt_t q[QLEN];
@@ -217,7 +218,7 @@ static void op_persist_txctr(void *ctx, uint32_t v)
     (void)hal_nvm_write(NVM_TXCTR, &v, sizeof(v));
 }
 
-static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
+static int op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
 {
     (void)ctx;
     struct {
@@ -227,7 +228,7 @@ static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
     memset(&b, 0, sizeof(b));
     b.n = n > SLB_MAX_GW ? SLB_MAX_GW : n;
     if (gws && b.n) memcpy(b.gw, gws, b.n * sizeof(ble_gw_t)); /* n = 0: factory reset */
-    (void)hal_nvm_write(NVM_BINDING, &b, sizeof(b));
+    return hal_nvm_write(NVM_BINDING, &b, sizeof(b));
 }
 
 static void op_log(void *ctx, const char *msg)
@@ -289,7 +290,7 @@ static void ble_evt(ble_evt_t const *ev, void *ctx)
         break;
     case BLE_GATTS_EVT_WRITE: {
         const ble_gatts_evt_write_t *w = &ev->evt.gatts_evt.params.write;
-        if (w->len > SLP_MAX_FRAME_LEN) break; /* never a valid frame */
+        if (w->len > (w->handle == h_ph_rx.value_handle ? PHONE_MAX : SLP_MAX_FRAME_LEN)) break; /* never a valid frame */
         if ((e = q_put()) != NULL) {
             e->type = Q_WRITE;
             e->conn = ev->evt.gatts_evt.conn_handle;
@@ -357,6 +358,17 @@ static void on_connected(const qevt_t *e, uint32_t now)
 
 static void on_write(const qevt_t *e, uint32_t now)
 {
+    /* In install mode the first subscription identifies the central.
+     * Drop the held gateway AUTH_REQ and flush the phone challenge below. */
+    if (e->conn == gw_conn && ph_conn == NO_CONN && !gw_tx.on &&
+        e->handle == h_ph_tx.cccd_handle && e->len >= 2 && (e->d[0] & 1u) &&
+        ble_node_install_pending(&lm->node)) {
+        ph_conn = gw_conn;
+        gw_conn = NO_CONN;
+        memset(&gw_tx, 0, sizeof(gw_tx));
+        memset(&ph_tx, 0, sizeof(ph_tx));
+        ble_node_install_to_phone(&lm->node, now);
+    }
     if (e->conn == gw_conn) {
         if (e->handle == h_rx.value_handle) {
             ble_node_on_rx(&lm->node, e->d, e->len, now);

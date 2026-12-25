@@ -1,6 +1,22 @@
 # smart-lock
 
-面向高校宿舍、公租房等批量管理场景的智能门锁系统：门锁主板固件、楼宇网关、每校私有化部署的管理平台。
+面向学校宿舍、公租房、酒店和公寓的门锁系统。当前试点采用 Nordic 蓝牙网关、每校独立的内网 IoT 平台和同一个微信小程序。宿管系统负责人员、房间和入住期限，平台负责设备、凭证和执行回执。
+
+## 校园 BLE 试点
+
+| 入口 | 内容 |
+| --- | --- |
+| [IoT 部署与宿管对接](docs/iot.md) | 单校启动、安装、发卡、退宿、维修、换锁和验收 |
+| [SL-GW-A 嘉立创工程](hardware/gateway/README.md) | nRF52840 + WIZ850io，首版使用外置标准 PoE 分离器，待实物验证 |
+| [手机开门与现场维修](tools/miniprogram/ble-open/README.md) | 学生和维修人员按不同授权操作 |
+| [批量名单和授权码工具](tools/iot/iotctl.py) | CSV 校验、逐条下发、查询锁端结果和现场二维码 |
+| [国产锁芯片移植所需协议](docs/ble/lock-protocol.md) | BLE/GATT、鉴权、CONFIG、仅手机激活、回执和复位 |
+
+无网关房间也必须先激活。出厂体验模式允许任意卡和体验密码开门，不得直接交付。运行 `scripts/test-access.sh` 可用主机验证 Go 平台、微信端 JS 和 C 门锁协议。启用校内接口使用 `-iot`，下方模拟器保留调试和模拟密钥接口，只在隔离环境使用。
+
+## 早期 433 MHz 方案和模拟指标
+
+以下容量、射频方案和指标仅针对原有 433 MHz 设计。
 
 - 门锁：单芯片 EFR32FG28（Sub-GHz + BLE），标准 24×240 锁体，4 节 AA 供电
 - 空口：433 MHz 私有协议，“同步唤醒”：网关不发信标、只在有数据时发射，门锁每秒在自己的时隙嗅探约 1 ms 前导码，靠加密 ACK 对齐和校时，带防假前导码耗电保护；AES-128-CCM* 两层加密——见 **[docs/radio-plan.md](docs/radio-plan.md)**
@@ -26,7 +42,7 @@ scripts/demo.sh all                                          # Docker: docker co
 
 ## 纯蓝牙版（BLE 网关）
 
-不用 433 MHz、只用蓝牙的另一套接入：走廊里每 15–20 间一台蓝牙网关，门锁与网关保持 BLE 常连接（锁每 1 s 听一次），白名单 + 挑战应答认证，每把锁绑定主/备两台网关（主网关断电约 66 s 后邻居接管），开门凭证在锁内本地校验。帧格式、两层加密、门锁业务逻辑、平台下发服务与 433 版共用。协议（锁↔网关、网关↔平台）见 **[docs/ble/protocol.md](docs/ble/protocol.md)**。
+走廊内按实测布置网关。两台互备建议从每台主带 10 把开始，门锁与网关保持 BLE 常连接（锁每 1 s 听一次），白名单 + 挑战应答认证，每把锁绑定主/备两台网关（主网关断电约 66 s 后邻居接管），开门凭证在锁内本地校验。帧格式、两层加密、门锁业务逻辑、平台下发服务与 433 版共用。协议（锁↔网关、网关↔平台）见 **[docs/ble/protocol.md](docs/ble/protocol.md)**。
 
 **给门锁开发方的完整对接协议**（连接网关、连接手机、注册绑定、下发、查询、上报、恢复出厂、OTA、产测写号、示例报文、合规测试）：**[docs/ble/lock-protocol.md](docs/ble/lock-protocol.md)**。
 
@@ -37,7 +53,7 @@ scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网�
 
 真机台架（nRF52840 DK）：**[蓝牙网关](docs/gateway/nrf52840-dk.md)**（DK + W5500 以太网，20 条 BLE 连接；接线、编译烧录、配置、联调）和 **[门锁原型](docs/ble/dk-lock-prototype.md)**（同一块 DK 烧门锁固件，按键/串口模拟刷卡、键盘、门磁）。两块 DK 加电脑上的演示平台，就能跑通远程开门、发卡、记录上传、断网补传。旧的 nRF52 DK（nRF52832）见 [docs/gateway/nrf52-w5500.md](docs/gateway/nrf52-w5500.md)。
 
-**nRF54L15**：纯蓝牙版门锁建议改用 nRF54L15（网关暂时继续用 nRF52840）。对比、nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr，`firmware/lock/port/ncs`）和量产主板引脚方案见 **[docs/ble/nrf54l15-lock.md](docs/ble/nrf54l15-lock.md)**。
+**门锁芯片待定**。现有开发板作为协议参考，保留nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr，`firmware/lock/port/ncs`）和量产主板引脚方案见 **[docs/ble/nrf54l15-lock.md](docs/ble/nrf54l15-lock.md)**。
 
 ## 目录
 

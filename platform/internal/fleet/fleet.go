@@ -67,9 +67,11 @@ type Device struct {
 	Note     string `json:"note,omitempty"`     // gateway: free text ("3F east, ceiling")
 
 	// lock: gateways serving it
-	Primary string `json:"primary,omitempty"`
-	Backup  string `json:"backup,omitempty"`
-	Pinned  bool   `json:"pinned,omitempty"` // set by hand: RSSI does not move it
+	Primary      string `json:"primary,omitempty"`
+	Backup       string `json:"backup,omitempty"`
+	PhoneOnly    bool   `json:"phone_only,omitempty"`
+	AwaitingTech bool   `json:"awaiting_tech,omitempty"` // reserve replacement slots until the mobile CONFIG receipt
+	Pinned       bool   `json:"pinned,omitempty"`        // set by hand: RSSI does not move it
 	// lock: while a new binding is on its way, the old gateways keep it on
 	// their lists so it stays reachable
 	PrevPrimary string   `json:"prev_primary,omitempty"`
@@ -77,6 +79,8 @@ type Device struct {
 	BindMsgs    []uint32 `json:"bind_msgs,omitempty"`
 	BindDone    []uint32 `json:"bind_done,omitempty"`
 
+	HeldFor     string    `json:"held_for,omitempty"`
+	HeldUntil   time.Time `json:"held_until,omitzero"`
 	ImportedAt  time.Time `json:"imported_at"`
 	InstalledAt time.Time `json:"installed_at,omitzero"`
 	BoundAt     time.Time `json:"bound_at,omitzero"`
@@ -119,17 +123,20 @@ type obs struct {
 
 // Fleet is the registry. Safe for concurrent use.
 type Fleet struct {
-	cfg     Config
-	mu      sync.Mutex
-	devs    map[uint64]*Device
-	gwByID  map[string]uint64
-	rssi    map[uint64]map[string]obs // lock -> gateway id -> last report
-	version uint64
+	cfg              Config
+	mu               sync.Mutex
+	devs             map[uint64]*Device
+	gwByID           map[string]uint64
+	rssi             map[uint64]map[string]obs // lock -> gateway id -> last report
+	version          uint64
+	nextID, reserved uint32
 }
 
 type fileFormat struct {
-	Version uint64    `json:"version"`
-	Devices []*Device `json:"devices"`
+	Tenant   string    `json:"tenant,omitempty"`
+	Reserved uint32    `json:"reserved,omitempty"`
+	Version  uint64    `json:"version"`
+	Devices  []*Device `json:"devices"`
 }
 
 // Open loads the registry (a missing file is an empty registry).
@@ -163,7 +170,11 @@ func Open(cfg Config) (*Fleet, error) {
 			if err := json.Unmarshal(b, &ff); err != nil {
 				return nil, fmt.Errorf("fleet: %s: %w", cfg.Path, err)
 			}
+			if ff.Tenant != "" && ff.Tenant != cfg.Tenant {
+				return nil, errors.New("fleet belongs to another tenant")
+			}
 			f.version = ff.Version
+			f.reserved, f.nextID = ff.Reserved, ff.Reserved
 			for _, d := range ff.Devices {
 				f.devs[d.eui()] = d
 				if d.Kind == KindGateway {
@@ -251,7 +262,7 @@ func (f *Fleet) save() error {
 	if f.cfg.Path == "" {
 		return nil
 	}
-	ff := fileFormat{Version: f.version}
+	ff := fileFormat{Version: f.version, Tenant: f.cfg.Tenant, Reserved: f.reserved}
 	for _, d := range f.devs {
 		ff.Devices = append(ff.Devices, d)
 	}

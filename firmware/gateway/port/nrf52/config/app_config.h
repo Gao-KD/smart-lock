@@ -16,10 +16,18 @@
 #define NRF_SDH_BLE_ENABLED 1
 #define NRF_SDH_SOC_ENABLED 1
 #define NRF_SDH_DISPATCH_MODEL 2 /* polled from the main loop: single-threaded engine */
+#ifdef BOARD_SL_GW_A
+/* E73 has the HF crystal only. Calibrate LFRC per S140 nrf_sdm.h. */
+#define NRF_SDH_CLOCK_LF_SRC 0
+#define NRF_SDH_CLOCK_LF_RC_CTIV 16
+#define NRF_SDH_CLOCK_LF_RC_TEMP_CTIV 2
+#define NRF_SDH_CLOCK_LF_ACCURACY 1 /* 500 ppm */
+#else
 #define NRF_SDH_CLOCK_LF_SRC 1   /* 32.768 kHz crystal (DK and production board) */
 #define NRF_SDH_CLOCK_LF_RC_CTIV 0
 #define NRF_SDH_CLOCK_LF_RC_TEMP_CTIV 0
 #define NRF_SDH_CLOCK_LF_ACCURACY 7 /* 20 ppm */
+#endif
 #define NRF_SDH_BLE_PERIPHERAL_LINK_COUNT 0
 #ifndef GW_MAX_CONNS
 #define GW_MAX_CONNS 15

@@ -67,6 +67,7 @@ typedef struct {
     bool             ever_ready;
     bool             lost;            /* was ready, not ready again yet */
     bool             low_batt;
+    bool             phone_only;      /* commissioned without gateways */
     bool             install;         /* connected in install mode: gw[0] is provisional */
     uint32_t         install_until;   /* fast install advertising until */
     uint8_t          challenge[SLB_CHALLENGE_LEN];

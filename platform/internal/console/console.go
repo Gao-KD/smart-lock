@@ -113,6 +113,7 @@ type Console struct {
 	Sim          *SimCtl
 	OfflineAfter time.Duration
 	FleetOpt     FleetOptions // production devices (Reg.Fleet), see fleet_http.go
+	fleetOnly    bool         // IoT listener never falls back to simulation keys
 
 	mu       sync.Mutex
 	locks    map[uint64]*LockView
@@ -270,7 +271,17 @@ func (c *Console) HandleUplink(gateway, kind string, payload []byte) {
 }
 
 func (c *Console) onLockUplink(eui uint64, u upMsg) {
-	seq, m, err := slp.OpenUp(AppKey(c.Reg.Fleet, eui), eui, u.AppPayload)
+	var key []byte
+	if c.fleetOnly {
+		var ok bool
+		key, ok = c.Reg.Fleet.AppKey(eui)
+		if !ok {
+			return
+		}
+	} else {
+		key = AppKey(c.Reg.Fleet, eui)
+	}
+	seq, m, err := slp.OpenUp(key, eui, u.AppPayload)
 	if err != nil {
 		c.AddEvent(eui, "security", "上行消息端到端 MIC 校验失败，丢弃")
 		return
@@ -320,7 +331,11 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 
 	switch m.Cmd {
 	case slp.RspResult:
-		res, _ := m.U8(slp.TLVResult)
+		res, hasResult := m.U8(slp.TLVResult)
+		if !hasResult {
+			c.mu.Unlock()
+			return
+		}
 		if v, ok := m.U32(slp.TLVLogSeq); ok {
 			c.noteHead(l, v)
 		}
@@ -332,7 +347,7 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		}
 		c.Svc.OnResult(eui, m.MsgID, name)
 		if c.Reg.Fleet != nil {
-			c.Reg.Fleet.OnResult(eui, m.MsgID, name == "OK" || name == "DUPLICATE")
+			c.Reg.Fleet.OnResult(eui, m.MsgID, name == "OK" || !c.fleetOnly && name == "DUPLICATE")
 		}
 		rec, _ := c.Svc.Record(m.MsgID)
 		if rec.Group == 0 {
@@ -515,7 +530,7 @@ func (c *Console) onLink(gateway string, eui uint64, lm linkMsg) {
 		if lm.State == "unbound" || lm.State == "up" {
 			c.Reg.Fleet.ObserveRSSI(eui, gateway, lm.RSSI)
 		}
-		if lm.State == "unbound" {
+		if lm.State == "unbound" || !c.Reg.Fleet.Listed(eui, gateway) {
 			return
 		}
 		c.ensureFleetLock(eui)

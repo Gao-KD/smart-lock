@@ -1,0 +1,6 @@
+request_id,lock,action,user_id,kind,uid,index,valid_to
+demo-001,5a00000000010101,grant,45,card,aabbccdd,,2035-07-01T12:00:00+08:00
+demo-002,5a00000000010101,grant,45,fingerprint,,13,2035-07-01T12:00:00+08:00
+demo-003,5a00000000010102,grant,46,face,,5,2035-07-01T12:00:00+08:00
+demo-004,5a00000000010103,revoke_user,47,,,,
+demo-005,5a00000000010104,revoke_phone,48,,,,

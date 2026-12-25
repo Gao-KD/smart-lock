@@ -8,6 +8,7 @@ package slp
 // Commands (downlink) and events (uplink).
 const (
 	CmdCredQuery    = 0x15 // USER_ID -> COUNT; or CRED_TYPE + CRED_ID -> OK / DENIED
+	CmdPhoneOnly    = 0x33 // bind for phone access, maintenance relay only
 	CmdConfigGet    = 0x32 // -> every CFG_* value
 	CmdOTABegin     = 0x41 // OTA_ID, FW_VER, OTA_SIZE, OTA_HASH -> OTA_OFFSET (resume point), OTA_STATE
 	CmdOTAApply     = 0x42 // OTA_ID [, UNIX_TIME = apply at] -> verify, then reboot into the image
@@ -60,8 +61,9 @@ const (
 
 // BIND_STATE.
 const (
-	BindUnbound = 0 // install mode
-	BindBound   = 1
+	BindUnbound   = 0 // install mode
+	BindBound     = 1
+	BindPhoneOnly = 2
 )
 
 // RESET_CAUSE.

@@ -306,7 +306,7 @@ static void help(void)
     LOG("  bind <primary gw EUI> <addr 12 hex|demo> [<backup gw EUI> <addr|demo>]");
     LOG("  grp <0|1> <K_grp_link 32 hex> <K_grp_app 32 hex>     group keys per bound gateway");
     LOG("  show | save | erase | reboot");
-    LOG("at the door:");
+    LOG("at the door: setup = short indoor service-key press (bench only)");
     LOG("  card <uid hex> | cardbtn <uid hex> | pin <digits>  (e.g. pin 123456#) | bell");
     LOG("  door open|closed | knob on|off | tamper | mechkey | batt <mV> | status");
     LOG("modules:");
@@ -417,6 +417,9 @@ static void cli(char *line, uint32_t now)
         NVIC_SystemReset();
     } else if (!started) {
         LOG("not provisioned yet: 'sim ...' or eui/klink/kapp/bind, then 'save' ('help')");
+    } else if (!strcmp(c, "setup")) {
+        lock_main_input(&lm, LOCK_IN_SETUP_KEY, true, now);
+        lock_main_input(&lm, LOCK_IN_SETUP_KEY, false, now);
     } else if (!strcmp(c, "card") && argc == 2) {
         uint8_t uid[10];
         int n = parse_hex(argv[1], uid, sizeof(uid));
@@ -575,7 +578,7 @@ int main(void)
         if (ble_periph_process(now)) next_wake = now;
         if ((int32_t)(now - next_wake) >= 0) next_wake = lock_main_tick(&lm, now);
         nrf_gpio_pin_write(PIN_LED2, !ble_node_ready(&lm.node));
-        hal_nrf52_poll(lm.node.link.ngw == 0);
+        hal_nrf52_poll(lm.app.install_mode);
     }
 }
 

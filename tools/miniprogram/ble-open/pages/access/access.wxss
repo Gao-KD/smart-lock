@@ -1,0 +1,14 @@
+page {background:#f1f6f5;color:#103930}
+.screen {padding:96rpx 44rpx}
+.eyebrow {color:#297568;letter-spacing:5rpx;font-weight:600}
+.heading {font-size:56rpx;line-height:1.3;font-weight:650;margin:22rpx 0 54rpx}
+.panel {background:white;padding:46rpx 40rpx 40rpx;border-radius:30rpx;box-shadow:0 12rpx 48rpx rgba(30,70,60,.05)}
+.name {font-size:40rpx;font-weight:600}
+.desc,.meta,.msg {margin-top:24rpx;line-height:1.7;color:#506a65}
+.meta {font-family:monospace;font-size:25rpx}
+button::after {border:0}
+button.main {margin:56rpx 0 0;width:100%;background:#096c59;color:white;border-radius:18rpx;font-weight:600;line-height:100rpx}
+button.main[disabled] {background:#6c928b;color:white}
+.msg {text-align:center;color:#096c59;font-weight:600}
+.error {color:#a03220}
+button.exit {background:transparent;color:#536963;font-size:27rpx;margin-top:48rpx}

@@ -664,7 +664,7 @@ int main(void)
             if ((int32_t)(now - next_wake) >= 0) next_wake = lock_main_tick(&lm, now);
             hal_ncs_led(1, ble_node_ready(&lm.node));
         }
-        hal_ncs_poll(!started || lm.node.link.ngw == 0);
+        hal_ncs_poll(!started || lm.app.install_mode);
         if (!console_ok) hal_ncs_led(2, (now / 125u) & 1u); /* LED2 fast blink: console UART down */
 
         /* Sleep until the lock logic is due, an event arrives, or the next poll. */

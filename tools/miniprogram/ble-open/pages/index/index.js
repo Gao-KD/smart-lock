@@ -176,7 +176,7 @@ Page({
       const l = await ble.findLock(eui, 10000, (s) => this.log(s));
       if (!l) throw new Error('10 秒内没找到开着手机窗口的锁：先碰一下键盘（或串口 pin *），再点开门');
       this.log(`找到 ${l.deviceId} RSSI ${l.rssi}`);
-      const r = await ble.openDoor(l.deviceId, key, (s) => this.log(s));
+      const r = await ble.openDoor(l, key, (s) => this.log(s));
       const ok = r.code === 0 && r.verified;
       this.setData({ result: { ok, title: ok ? '开门成功' : r.name, text: `${r.text}；回执${r.verified ? '校验通过' : '校验失败'}` } });
       this.log(`OPEN: ${r.name} (receipt ${r.verified ? 'verified' : 'NOT verified'})`);

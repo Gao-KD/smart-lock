@@ -6,6 +6,19 @@ on:
   pull_request:
 
 jobs:
+  access:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: scripts/test-access.sh
+      - run: python3 hardware/gateway/check.py
+
   c:
     runs-on: ubuntu-24.04
     steps:
@@ -58,6 +71,9 @@ jobs:
         run: |
           pip install -r requirements.txt
           python -m unittest -v test_slprov
+      - name: Test campus CLI
+        working-directory: tools/iot
+        run: python -m unittest -v test_iotctl
       - name: Test bench maintenance tool (protocol vectors)
         working-directory: tools/maint
         run: python -m unittest -v test_slmaint

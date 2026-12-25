@@ -50,6 +50,10 @@ func (f *Fleet) InstallLock(eui uint64, building string, floor int, room string,
 		f.mu.Unlock()
 		return Device{}, errors.New("lock not registered (import the factory file first)")
 	}
+	if d.PhoneOnly || d.AwaitingTech || d.HeldUntil.After(f.cfg.Now()) {
+		f.mu.Unlock()
+		return Device{}, errors.New("finish the service order before changing the installation")
+	}
 	if d.State == StateBound || d.State == StateBinding {
 		if d.Building != building || d.Room != room {
 			f.mu.Unlock()
@@ -63,15 +67,17 @@ func (f *Fleet) InstallLock(eui uint64, building string, floor int, room string,
 				f.mu.Unlock()
 				return Device{}, fmt.Errorf("room %s-%s already has lock %s", building, room, o.EUI)
 			}
-			if o.State == StateBound || o.State == StateBinding {
+			if o.State == StateBound || o.State == StateBinding || o.AwaitingTech || o.PhoneOnly {
 				f.mu.Unlock()
 				return Device{}, fmt.Errorf("room %s-%s: lock %s is still bound, unbind it first", building, room, o.EUI)
 			}
 			changed = append(changed, o.Primary, o.Backup)
 			o.Building, o.Floor, o.Room, o.Primary, o.Backup, o.Pinned = "", 0, "", "", "", false
 			o.State = StateRegistered
+			o.PhoneOnly = false
 		}
 	}
+	d.HeldFor, d.HeldUntil = "", time.Time{}
 	d.Building, d.Floor, d.Room = building, floor, room
 	if d.InstalledAt.IsZero() {
 		d.InstalledAt = f.cfg.Now().UTC()
@@ -217,7 +223,7 @@ func (f *Fleet) rank(d *Device) []cand {
 // assignLocked picks primary and backup for a lock that is not pinned and
 // not bound. Returns the gateways whose lists changed.
 func (f *Fleet) assignLocked(d *Device) []string {
-	if d.Pinned || d.State == StateBound || d.State == StateBinding || d.Building == "" {
+	if d.PhoneOnly || d.AwaitingTech || d.Pinned || d.State == StateBound || d.State == StateBinding || d.Building == "" {
 		return nil
 	}
 	oldP, oldB := d.Primary, d.Backup
@@ -268,6 +274,10 @@ func (f *Fleet) Assign(lock uint64, primary, backup string, auto bool) (Device, 
 	if d == nil || d.Kind != KindLock {
 		f.mu.Unlock()
 		return Device{}, errors.New("lock not registered")
+	}
+	if d.PhoneOnly || d.AwaitingTech {
+		f.mu.Unlock()
+		return Device{}, errors.New("phone-only or awaiting technician activation")
 	}
 	if d.Building == "" {
 		f.mu.Unlock()
@@ -480,6 +490,7 @@ func (f *Fleet) Unbound(lock uint64) {
 		return
 	}
 	d.PrevPrimary, d.PrevBackup = "", ""
+	d.PhoneOnly = false
 	d.BindMsgs, d.BindDone = nil, nil
 	d.BoundAt = time.Time{}
 	if d.Primary != "" {
@@ -512,7 +523,7 @@ func (f *Fleet) GatewayConfig(id string) (ble.GatewayConfig, bool, error) {
 	var euis []uint64
 	roles := map[uint64]string{}
 	for le, l := range f.devs {
-		if l.Kind != KindLock {
+		if l.Kind != KindLock || l.AwaitingTech {
 			continue
 		}
 		role := ""

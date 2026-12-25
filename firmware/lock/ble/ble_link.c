@@ -48,6 +48,7 @@ static unsigned refresh_adv(ble_link_t *l, uint32_t now)
 {
     uint16_t ms;
     uint8_t al;
+    if (l->phone_only) return 0;
     if (l->state == BLE_LS_UNBOUND) {
         /* install mode: anyone may connect, only K_link holders pass AUTH */
         ms = after(now, l->install_until) ? SLB_ADV_INSTALL_IDLE_MS : SLB_ADV_INSTALL_MS;
@@ -110,7 +111,7 @@ unsigned ble_link_bind(ble_link_t *l, const ble_gw_t *gws, uint8_t n, uint32_t n
     if (n == 0) {
         l->install_until = now + SLB_INSTALL_WINDOW_MS; /* boot without binding */
     }
-    memcpy(l->gw, gws, n * sizeof(ble_gw_t));
+    if (n) memcpy(l->gw, gws, n * sizeof(ble_gw_t));
     l->ngw = n;
     l->install = false;
     if (l->state == BLE_LS_CONNECTED || l->state == BLE_LS_READY) {
@@ -264,7 +265,7 @@ uint8_t ble_link_adv_flags(const ble_link_t *l)
     if (l->low_batt) {
         f |= SLB_ADV_F_LOW_BATT;
     }
-    if (l->ngw == 0) {
+    if (l->ngw == 0 && !l->phone_only) {
         f |= SLB_ADV_F_UNBOUND;
     }
     return f;

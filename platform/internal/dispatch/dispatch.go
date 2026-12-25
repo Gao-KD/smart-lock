@@ -113,9 +113,10 @@ type Publisher interface {
 var ErrUnknownLock = errors.New("dispatch: unknown lock")
 
 type Config struct {
-	MaxBatchItems  int           // per MQTT message, default 100
-	InteractiveTTL time.Duration // remote unlock validity, default 30 s
-	ManagementTTL  time.Duration // credential sync validity, default 24 h
+	NextID         func() (uint32, error) // persistent allocator for the on-premise service
+	MaxBatchItems  int                    // per MQTT message, default 100
+	InteractiveTTL time.Duration          // remote unlock validity, default 30 s
+	ManagementTTL  time.Duration          // credential sync validity, default 24 h
 }
 
 // Record tracks one command through its acknowledgements.
@@ -188,6 +189,13 @@ func New(cfg Config, reg Registry, seal Sealer, pub Publisher) *Service {
 	return s
 }
 
+func (s *Service) nextID() (uint32, error) {
+	if s.cfg.NextID != nil {
+		return s.cfg.NextID()
+	}
+	return s.msgID.Add(1), nil
+}
+
 // Request is one unicast command to build.
 type Request struct {
 	LockEUI  uint64
@@ -222,7 +230,10 @@ func (s *Service) Submit(ctx context.Context, reqs []Request) ([]uint32, error) 
 		if err != nil {
 			return nil, fmt.Errorf("%w: %016x", ErrUnknownLock, r.LockEUI)
 		}
-		id := s.msgID.Add(1)
+		id, err := s.nextID()
+		if err != nil {
+			return nil, err
+		}
 		exp := now.Add(s.ttl(r.Priority))
 		payload, err := s.seal.Seal(ctx, r.LockEUI, r.Cmd, id, exp, r.TLV)
 		if err != nil {
@@ -271,7 +282,10 @@ func (s *Service) Broadcast(ctx context.Context, tenant, building string, cmd ui
 	now := s.now()
 	var ids []uint32
 	for _, gw := range gws {
-		id := s.msgID.Add(1)
+		id, err := s.nextID()
+		if err != nil {
+			return nil, err
+		}
 		exp := now.Add(s.cfg.InteractiveTTL)
 		payload, err := s.seal.SealGroup(ctx, tenant, gw, BroadcastGroup, cmd, id, exp, nil)
 		if err != nil {

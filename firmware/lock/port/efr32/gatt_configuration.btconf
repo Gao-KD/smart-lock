@@ -29,12 +29,12 @@
     <!-- phone key: phone -> lock -->
     <characteristic const="false" id="slb_phone_rx" name="PHONE_RX" uuid="5a1b0004-8f2c-4b6e-9d3a-6c0e5b7a1f00">
       <properties write_no_response="true" write_no_response_requirement="optional"/>
-      <value length="32" type="hex" variable_length="true"/>
+      <value length="128" type="hex" variable_length="true"/>
     </characteristic>
     <!-- phone key: lock -> phone -->
     <characteristic const="false" id="slb_phone_tx" name="PHONE_TX" uuid="5a1b0005-8f2c-4b6e-9d3a-6c0e5b7a1f00">
       <properties notify="true" notify_requirement="optional"/>
-      <value length="32" type="hex" variable_length="true"/>
+      <value length="128" type="hex" variable_length="true"/>
     </characteristic>
   </service>
 </gatt>

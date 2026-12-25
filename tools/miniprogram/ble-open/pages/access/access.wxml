@@ -1,0 +1,22 @@
+<view class="screen">
+  <view class="eyebrow">校园门禁{{role ? ' · ' + role : ''}}</view>
+  <view class="heading">{{room || '领取门禁授权'}}</view>
+  <view class="panel">
+    <view wx:if="{{!action}}">
+      <view class="name">{{campusLogin ? '校园身份验证' : '领取个人授权'}}</view>
+      <view class="desc" wx:if="{{!configured}}">当前版本尚未配置学校服务，请联系管理员。</view>
+      <view class="desc" wx:elif="{{campusLogin}}">登录后按学校分配的房间或工单操作。</view>
+      <view class="desc" wx:else>请扫描学校后台签发的一次性授权码。无需扫描锁身标签。</view>
+    </view>
+    <block wx:else>
+      <view class="name">{{title}}</view>
+      <view class="meta">{{mode}} · {{lock}}</view>
+      <view wx:if="{{replacement}}" class="meta">新板 · {{replacement}}</view>
+      <view class="desc" wx:if="{{!done && !pending && action !== 'status'}}">{{action === 'open' ? '靠近门锁，打开手机蓝牙并触碰门锁键盘。' : hint}}</view>
+      <view wx:if="{{action === 'open' && expiry}}" class="desc">本次离线钥匙有效至 {{expiry}}，到期后需联网续领。</view>
+    </block>
+    <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="mainAction">{{busy ? '处理中' : !action ? (campusLogin ? '微信登录' : '扫描授权码') : done ? '返回首页' : pending ? (action === 'sync' ? '查询补发进度' : '重传回执') : action === 'open' ? '开门' : action === 'status' ? '查询状态' : button}}</button>
+    <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
+  </view>
+  <button class="exit" wx:if="{{action && !pending && !done}}" disabled="{{busy}}" bindtap="clear">退出并清除本机授权</button>
+</view>

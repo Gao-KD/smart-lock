@@ -98,7 +98,8 @@ static void send_adv(ble_node_t *n, uint32_t now)
     uint16_t ms = gw ? n->link.adv_ms : 0;
     uint8_t allow = gw ? n->link.allow : 0;
     if (ph) {
-        flags |= SLB_ADV_F_PHONE;
+        flags |= SLB_ADV_F_PHONE | SLB_ADV_F_SMALL;
+        if (n->field_ready && (int32_t)(n->field_until - now) > 0) flags |= SLB_ADV_F_SETUP;
         allow |= SLB_ALLOW_PHONE;
         if (ms == 0 || ms > SLB_PHONE_ADV_MS) {
             ms = SLB_PHONE_ADV_MS;
@@ -295,6 +296,23 @@ static bool mgmt_exec(void *ctx, const slp_app_hdr_t *h, const slp_app_reader_t 
     case SLP_CMD_OTA_QUERY:
         *res = SLP_RESULT_OK;
         return true;
+    case SLP_CMD_PHONE_ONLY: {
+        /* Persist a reserved local marker in the existing binding slot.
+         * No gateway or group key is provisioned, even after reboot. */
+        const ble_gw_t marker = { 0 };
+        if (!n->cmd_from_phone || !n->ops->persist_binding || n->link.ngw ||
+            !hal_unix_time() || !h->expires_at || n->pend == BLE_PEND_RESET) {
+            *res = SLP_RESULT_DENIED;
+        } else if (n->app->batt_level == SLP_BATT_CRITICAL) {
+            *res = SLP_RESULT_LOW_BATTERY;
+        } else if (n->ops->persist_binding(n->ctx, &marker, 1) != 0) {
+            *res = SLP_RESULT_BUSY;
+        } else {
+            ble_node_bind(n, &marker, 1, now);
+            *res = SLP_RESULT_OK;
+        }
+        return true;
+    }
     case SLP_CMD_FACTORY_RESET:
         *res = factory_reset(n, h, r, now);
         return true;
@@ -354,13 +372,16 @@ static int mgmt_reply(void *ctx, const slp_app_hdr_t *h, uint8_t res, slp_app_wr
     const lock_app_t *a = n->app;
     int rc = SLP_OK;
     switch (h->cmd) {
+    case SLP_CMD_PHONE_ONLY:
+        if (res == SLP_RESULT_OK) rc = slp_app_put_u8(w, SLP_TLV_BIND_STATE, SLP_BIND_PHONE_ONLY);
+        break;
     case SLP_CMD_DEV_INFO: {
         const char *model = n->sys && n->sys->model ? n->sys->model : "SL-LOCK";
         size_t ml = strlen(model);
         rc = slp_app_put(w, SLP_TLV_FW_VER, a->fw_ver, 4);
         if (rc == SLP_OK) rc = slp_app_put_u8(w, SLP_TLV_HW_VER, n->sys ? n->sys->hw_ver : 0);
         if (rc == SLP_OK) rc = slp_app_put(w, SLP_TLV_MODEL, model, (uint8_t)(ml > 10 ? 10 : ml));
-        if (rc == SLP_OK) rc = slp_app_put_u8(w, SLP_TLV_BIND_STATE, n->link.ngw ? 1 : 0);
+        if (rc == SLP_OK) rc = slp_app_put_u8(w, SLP_TLV_BIND_STATE, n->link.ngw ? 1 : (a->install_mode ? 0 : SLP_BIND_PHONE_ONLY));
         if (rc == SLP_OK) rc = slp_app_put_u32(w, SLP_TLV_UPTIME_S, hal_millis() / 1000u);
         if (rc == SLP_OK) rc = slp_app_put_u8(w, SLP_TLV_RESET_CAUSE, a->reset_cause);
         if (rc == SLP_OK) rc = slp_app_put_u32(w, SLP_TLV_OTA_SIZE, lock_ota_slot_size(&n->ota));
@@ -444,6 +465,14 @@ void ble_node_set_group_keys(ble_node_t *n, uint8_t idx, slp_key_handle_t k_grp_
 void ble_node_bind(ble_node_t *n, const ble_gw_t *gws, uint8_t count, uint32_t now)
 {
     n->app->install_mode = count == 0;
+    if (count == 1 && gws[0].role == 0 && gws[0].eui == 0) {
+        ble_link_init(&n->link); /* no advertising until keypad or service wake */
+        n->link.phone_only = true;
+        n->link.state = BLE_LS_ADV;
+        send_adv(n, now);
+        return;
+    }
+    n->link.phone_only = false;
     for (unsigned i = 0; i < SLB_MAX_GW; i++) {
         /* A new gateway in a slot restarts its replay window. */
         if (i >= count || i >= n->link.ngw || n->link.gw[i].eui != gws[i].eui) {
@@ -458,6 +487,7 @@ static void fill_random(ble_node_t *n, uint8_t *out, size_t len, uint32_t now);
 
 static void start_phone(ble_node_t *n, uint32_t now)
 {
+    memset(&n->part, 0, sizeof(n->part));
     n->phone = BLE_PH_CHALLENGED;
     n->phone_deadline = now + SLB_PHONE_TIMEOUT_MS;
     fill_random(n, n->phone_nonce, SLB_PH_NONCE_LEN, now);
@@ -527,6 +557,8 @@ void ble_node_install_to_phone(ble_node_t *n, uint32_t now)
 
 void ble_node_maint_window(ble_node_t *n, uint32_t now)
 {
+    n->field_ready = true;
+    n->field_until = now + SLB_FIELD_MS;
     (void)ble_link_install_wake(&n->link, now);
     if ((int32_t)(now + SLB_MAINT_WINDOW_MS - n->phone_until) > 0) {
         n->phone_until = now + SLB_MAINT_WINDOW_MS;
@@ -543,13 +575,29 @@ void ble_node_phone_wake(ble_node_t *n, uint32_t now)
         }
         return;
     }
-    n->phone_until = now + SLB_PHONE_WINDOW_MS;
+    if (!n->field_ready || (int32_t)(n->phone_until - now) <= 0)
+        n->phone_until = now + SLB_PHONE_WINDOW_MS;
     if (n->phone == BLE_PH_NONE || unbound_adv) {
         send_adv(n, now);
     }
 }
 
-static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32_t now);
+static uint8_t config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32_t now);
+
+/* Only apply a CONFIG if the application accepted it. Report storage
+ * failure in the same RESULT before sealing it for either transport. */
+static void finish_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32_t now,
+                           uint8_t *rsp, size_t rn)
+{
+    slp_app_reader_t r;
+    slp_app_hdr_t h;
+    const uint8_t *v;
+    if (slp_app_parse(&r, rsp, rn, &h) == SLP_OK && h.cmd == SLP_RSP_RESULT &&
+        find_tlv(&r, SLP_TLV_RESULT, 1, &v) && *v == SLP_RESULT_OK) {
+        rsp[v - rsp] = config_binding(n, msg, len, now);
+    }
+}
+
 static void ota_data(ble_node_t *n, uint8_t src, const uint8_t *body, size_t len, uint32_t now);
 
 static bool same8(const uint8_t *a, const uint8_t *b)
@@ -602,7 +650,9 @@ static void phone_open(ble_node_t *n, const uint8_t *d)
     const uint8_t *pub = d + 1;
     slp_key_handle_t kh;
     bool have, ok = phone_check(n, d, false, &kh, &have);
-    slp_result_t res = lock_app_ble_open(n->app, slp_le32(pub), slp_le32(pub + 4), pub[8], ok);
+    /* A standalone lock cannot recover time from a gateway after power loss. */
+    slp_result_t res = n->link.phone_only && !hal_unix_time() ? SLP_RESULT_EXPIRED :
+        lock_app_ble_open(n->app, slp_le32(pub), slp_le32(pub + 4), pub[8], ok);
     if (res == SLP_RESULT_OK) {
         n->phone_opens++;
     } else {
@@ -654,9 +704,23 @@ static void phone_maint_auth(ble_node_t *n, const uint8_t *d, uint32_t now)
     nlog(n, "maintenance session open");
 }
 
+/* No retransmission of an already assembled command. Only the complete
+ * message goes to the normal proof / MIC and anti-replay checks. */
+static void send_part(ble_node_t *n, uint32_t now)
+{
+    uint8_t b[20] = {SLB_PH_PART, n->part.id, n->part.used, n->part.total};
+    uint8_t count = n->part.total - n->part.used;
+    if (count > 16) count = 16;
+    memcpy(b + 4, n->part.data + n->part.used, count);
+    n->part.used += count;
+    n->part.until = now + 3000u;
+    if (n->part.used == n->part.total) n->part.id = 0;
+    n->ops->phone_send(n->ctx, b, 4 + count);
+}
+
 /* RELAY_DOWN (11.5): the same downlink ciphertext a gateway would carry; the
  * reply goes back only to the phone, outside the reliable uplink queue. */
-static void phone_relay(ble_node_t *n, const uint8_t *d, size_t len, uint32_t now)
+static void phone_relay(ble_node_t *n, const uint8_t *d, size_t len, uint32_t now, uint8_t tx)
 {
     uint8_t msg[SLP_MAX_FRAME_LEN];
     size_t mlen = len - 1, plain;
@@ -673,21 +737,75 @@ static void phone_relay(ble_node_t *n, const uint8_t *d, size_t len, uint32_t no
     uint8_t rsp[1 + SLP_MAX_FRAME_LEN];
     n->cmd_from_phone = true;
     size_t rn = lock_app_handle_command(n->app, msg, plain, rsp + 1, LOCK_UPQ_MSG_MAX);
-    config_binding(n, msg, plain, now);
+    finish_binding(n, msg, plain, now, rsp + 1, rn);
     n->cmd_from_phone = false;
     if (rn) {
         size_t sealed;
+        uint32_t reserved;
+        if (!take_fc(n, &reserved)) return; /* relay traffic also reserves counter space across reboot */
         n->upseq = n->upseq + 1u > n->txc.next ? n->upseq + 1u : n->txc.next;
         if (slp_app_seal_up(n->k_app, n->eui, n->upseq, rsp + 1, rn, sizeof(rsp) - 1, &sealed) == SLP_OK) {
             rsp[0] = SLB_PH_RELAY_UP;
-            n->ops->phone_send(n->ctx, rsp, sealed + 1);
+            if (tx && sealed + 1 > 20) {
+                memcpy(n->part.data, rsp, sealed + 1);
+                n->part.id = tx;
+                n->part.sending = true;
+                n->part.used = 0;
+                n->part.total = (uint8_t)(sealed + 1);
+                send_part(n, now);
+            } else {
+                n->ops->phone_send(n->ctx, rsp, sealed + 1);
+            }
         }
     }
 }
 
 void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t now)
 {
-    if (len < 1) {
+    if (!len || len > sizeof(n->part.data) ||
+        (n->phone != BLE_PH_CHALLENGED && n->phone != BLE_PH_MAINT) ||
+        (int32_t)(now - n->phone_deadline) >= 0) return;
+    if (n->part.id && (int32_t)(now - n->part.until) >= 0) n->part.id = 0;
+    uint8_t tx = 0;
+    if (d[0] == SLB_PH_NEXT) {
+        if (len == 3 && n->part.id && n->part.sending && d[1] == n->part.id &&
+            d[2] == n->part.used) send_part(n, now);
+        return;
+    }
+    if (d[0] == SLB_PH_PART) {
+        if (len < 5 || len > 20 || !d[1] || !d[3] || d[3] > sizeof(n->part.data) ||
+            d[2] + len - 4 > d[3] || (len < 20 && d[2] + len - 4 != d[3])) return;
+        if (!n->part.id) {
+            if (d[2] || (d[4] != SLB_PH_OPEN && d[4] != SLB_PH_MAINT_AUTH && d[4] != SLB_PH_RELAY_DOWN)) return;
+            n->part.id = d[1];
+            n->part.sending = false;
+            n->part.total = d[3];
+            n->part.used = 0;
+        }
+        if (n->part.sending || n->part.id != d[1] || n->part.used != d[2] || n->part.total != d[3]) return;
+        memcpy(n->part.data + n->part.used, d + 4, len - 4);
+        n->part.used += (uint8_t)(len - 4);
+        n->part.until = now + 3000u;
+        if (n->part.used < n->part.total) {
+            uint8_t ack[] = {SLB_PH_NEXT, n->part.id, n->part.used};
+            n->ops->phone_send(n->ctx, ack, sizeof(ack));
+            return;
+        }
+        tx = n->part.id;
+        n->part.id = 0;
+        d = n->part.data;
+        len = n->part.total;
+    } else if (n->part.id) {
+        return; /* no mixing plain and segmented messages */
+    }
+    if (n->phone == BLE_PH_CHALLENGED && d[0] == SLB_PH_FIELD && len == 17) {
+        if (!n->field_ready || (int32_t)(now - n->field_until) >= 0) return;
+        n->field_ready = false;
+        uint8_t mode = n->app->install_mode ? 0 : (n->link.phone_only ? SLP_BIND_PHONE_ONLY : 1);
+        uint8_t input[20] = {'B','F','P',mode}, rsp[10] = {SLB_PH_FIELD_RSP,mode};
+        memcpy(input + 4, d + 1, 16);
+        if (slp_app_mac(n->k_app, n->eui, input, sizeof(input), rsp + 2) == SLP_OK)
+            n->ops->phone_send(n->ctx, rsp, sizeof(rsp));
         return;
     }
     if (n->phone == BLE_PH_CHALLENGED && len == SLB_PH_OPEN_LEN &&
@@ -707,7 +825,7 @@ void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t 
     }
     maint_deadline(n, now);
     if (d[0] == SLB_PH_RELAY_DOWN) {
-        phone_relay(n, d, len, now);
+        phone_relay(n, d, len, now, tx);
     } else if (d[0] == SLB_PH_OTA_DATA) {
         ota_data(n, LOCK_OTA_SRC_PHONE, d + 1, len - 1u, now);
     }
@@ -717,6 +835,7 @@ void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t 
 void ble_node_on_phone_disconnect(ble_node_t *n, uint32_t now)
 {
     n->phone = BLE_PH_NONE;
+    memset(&n->part, 0, sizeof(n->part));
     send_adv(n, now);
 }
 
@@ -742,21 +861,20 @@ static void install_group_keys(ble_node_t *n, uint8_t idx, uint64_t gw_eui, cons
 
 /* CONFIG with CFG_BLE_GW entries: new binding; CFG_BLE_GRP: group keys of a
  * bound gateway. Both authenticated end to end by the platform (K_app). */
-static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32_t now)
+static uint8_t config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32_t now)
 {
     slp_app_reader_t r;
     slp_app_hdr_t h;
     if (slp_app_parse(&r, msg, len, &h) != SLP_OK || h.cmd != SLP_CMD_CONFIG) {
-        return;
+        return SLP_RESULT_OK;
     }
     slp_app_reader_t r2 = r;
     ble_gw_t gws[SLB_MAX_GW];
     uint8_t cnt = 0, type, l;
     const uint8_t *v;
     while (slp_app_next(&r, &type, &v, &l) == 1) {
-        if (type != SLP_TLV_CFG_BLE_GW || l != 15 || cnt >= SLB_MAX_GW) {
-            continue;
-        }
+        if (type != SLP_TLV_CFG_BLE_GW) continue;
+        if (l != 15 || cnt >= SLB_MAX_GW) return SLP_RESULT_BAD_PARAM;
         ble_gw_t *g = &gws[cnt++];
         g->eui = 0;
         for (int i = 0; i < 8; i++) {
@@ -764,10 +882,13 @@ static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32
         }
         memcpy(g->addr, v + 8, 6);
         g->role = v[14];
+        if (!g->eui || (g->role != SLB_ROLE_PRIMARY && g->role != SLB_ROLE_BACKUP)) {
+            return SLP_RESULT_BAD_PARAM; /* never accept the local phone-only marker over CONFIG */
+        }
     }
     if (cnt > 0) {
-        if (n->ops->persist_binding) {
-            n->ops->persist_binding(n->ctx, gws, cnt);
+        if (n->ops->persist_binding && n->ops->persist_binding(n->ctx, gws, cnt) != 0) {
+            return SLP_RESULT_BUSY;
         }
         nlog(n, "gateway binding replaced by platform CONFIG");
         ble_node_bind(n, gws, cnt, now);
@@ -791,6 +912,7 @@ static void config_binding(ble_node_t *n, const uint8_t *msg, size_t len, uint32
             }
         }
     }
+    return SLP_RESULT_OK;
 }
 
 static void on_data(ble_node_t *n, uint8_t *buf, slp_frame_t *f, int idx, uint32_t now)
@@ -827,9 +949,7 @@ static void on_data(ble_node_t *n, uint8_t *buf, slp_frame_t *f, int idx, uint32
     uint8_t rsp[LOCK_UPQ_MSG_MAX];
     n->cmd_from_phone = false;
     size_t rn = lock_app_handle_command(n->app, msg, plain, rsp, sizeof(rsp));
-    if (!group) {
-        config_binding(n, msg, plain, now);
-    }
+    if (!group) finish_binding(n, msg, plain, now, rsp, rn);
     if (rn) {
         lock_upq_push(&n->upq, rsp, rn);
     }
@@ -1006,6 +1126,10 @@ void ble_node_tick(ble_node_t *n, uint32_t now)
             act |= BLE_ACT_ADV;
         }
     }
+    if (n->field_ready && (int32_t)(now - n->field_until) >= 0) {
+        n->field_ready = false;
+        if (n->adv_phone) act |= BLE_ACT_ADV;
+    }
     if (n->adv_phone && !phone_window(n, now)) {
         act |= BLE_ACT_ADV; /* phone window over */
     }
@@ -1035,7 +1159,8 @@ uint32_t ble_node_next_wakeup(const ble_node_t *n, uint32_t now)
     if (n->phone != BLE_PH_NONE && (int32_t)(n->phone_deadline - t) < 0) {
         t = n->phone_deadline;
     }
-    if (n->adv_phone && (int32_t)(n->phone_until - t) < 0) {
+    if (n->field_ready && (int32_t)(n->field_until - t) < 0) t = n->field_until;
+    if (n->adv_phone && n->link.state != BLE_LS_UNBOUND && (int32_t)(n->phone_until - t) < 0) {
         t = n->phone_until;
     }
     if (ble_node_ready(n)) {

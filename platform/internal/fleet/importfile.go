@@ -296,7 +296,7 @@ func (f *Fleet) Delete(eui uint64) error {
 	if d == nil {
 		return errors.New("not registered")
 	}
-	if d.Kind == KindLock && (d.State == StateBound || d.State == StateBinding) {
+	if d.Kind == KindLock && (d.State == StateBound || d.State == StateBinding || d.AwaitingTech || d.HeldUntil.After(f.cfg.Now())) {
 		return errors.New("lock is bound: unbind it first")
 	}
 	if d.Kind == KindGateway {

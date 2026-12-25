@@ -65,8 +65,8 @@ typedef struct {
     /* Durably store a transmit-counter bound before the frame using it goes
      * out (slp_txctr_take). Optional. */
     void (*persist_txctr)(void *ctx, uint32_t value);
-    /* Store the gateway binding (NVM). Optional. */
-    void (*persist_binding)(void *ctx, const ble_gw_t *gws, uint8_t n);
+    /* Return 0 once the binding is durable. Required for phone-only mode. */
+    int (*persist_binding)(void *ctx, const ble_gw_t *gws, uint8_t n);
     /* Group keys of the gateway bound at index idx. With k_link/k_app: new
      * keys from the platform (CFG_BLE_GRP), store them durably by gateway
      * EUI. With NULL: the binding changed, install what is stored for that
@@ -112,6 +112,15 @@ typedef struct {
     lock_ota_t            ota;
     bool                  ota_fast;       /* peripheral latency 0 while image data flows */
     bool                  cmd_from_phone; /* command being executed came by RELAY_DOWN */
+    bool                  field_ready;    /* one board proof per indoor button press */
+    uint32_t              field_until;
+    /* Stop-and-wait transport, one bounded buffer reused in either direction. */
+    struct {
+        uint8_t data[1 + SLP_MAX_FRAME_LEN];
+        uint8_t id, used, total;
+        bool sending;
+        uint32_t until;
+    } part;
     uint32_t              maint_idle_at, maint_end_at;
     uint8_t               maint_fails;
     uint32_t              maint_block_until;

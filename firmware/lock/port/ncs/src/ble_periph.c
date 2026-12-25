@@ -15,7 +15,7 @@
 #include "slp/ble.h"
 
 #define RX_MAX    244u /* characteristic value length, as on EFR32 (gatt_configuration.btconf) */
-#define PHONE_MAX 32u
+#define PHONE_MAX (SLP_MAX_FRAME_LEN + 1u)
 
 /* 5a1bXXXX-8f2c-4b6e-9d3a-6c0e5b7a1f00 (SLB_UUID_BASE with the 16-bit id) */
 #define SLB_UUID(id) BT_UUID_128_ENCODE(0x5a1b0000u | (id), 0x8f2c, 0x4b6e, 0x9d3a, 0x6c0e5b7a1f00ull)
@@ -47,7 +47,7 @@ typedef struct {
     uint8_t         which; /* Q_WRITE: 0 = RX, 1 = PHONE_RX */
     struct bt_conn *conn;  /* Q_CONNECTED holds a reference until Q_DISCONNECTED */
     uint8_t         addr[6];
-    uint8_t         d[SLP_MAX_FRAME_LEN];
+    uint8_t         d[PHONE_MAX];
 } qevt_t;
 K_MSGQ_DEFINE(evq, sizeof(qevt_t), 8, 4);
 static atomic_t q_drops;
@@ -68,7 +68,7 @@ static ssize_t on_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, c
                         uint16_t offset, uint8_t flags)
 {
     ARG_UNUSED(flags);
-    if (offset || len > SLP_MAX_FRAME_LEN) return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    if (offset || len > (attr->user_data ? PHONE_MAX : SLP_MAX_FRAME_LEN)) return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
     qevt_t e = {.type = Q_WRITE, .conn = conn, .len = (uint8_t)len, .which = attr->user_data ? 1 : 0};
     memcpy(e.d, buf, len);
     (void)q_put(&e);
@@ -106,7 +106,7 @@ BT_GATT_SERVICE_DEFINE(slb_svc, BT_GATT_PRIMARY_SERVICE(&uuid_svc),
 typedef struct {
     uint8_t n;
     uint8_t len[TX_HOLD];
-    uint8_t d[TX_HOLD][SLP_MAX_FRAME_LEN];
+    uint8_t d[TX_HOLD][PHONE_MAX];
 } tx_hold_t;
 static tx_hold_t gw_tx, ph_tx, new_tx;
 
@@ -115,7 +115,7 @@ static void tx_send(tx_hold_t *h, struct bt_conn *conn, const struct bt_gatt_att
     if (conn && bt_gatt_is_subscribed(conn, attr, BT_GATT_CCC_NOTIFY)) {
         int err = bt_gatt_notify(conn, attr, d, (uint16_t)n);
         if (err) LOG("notify failed (%d)", err);
-    } else if (h->n < TX_HOLD && n <= SLP_MAX_FRAME_LEN) {
+    } else if (h->n < TX_HOLD && n <= sizeof(h->d[0])) {
         memcpy(h->d[h->n], d, n);
         h->len[h->n++] = (uint8_t)n;
     }
@@ -233,7 +233,7 @@ static void op_persist_txctr(void *ctx, uint32_t v)
     (void)hal_nvm_write(NVM_TXCTR, &v, sizeof(v));
 }
 
-static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
+static int op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
 {
     ARG_UNUSED(ctx);
     struct {
@@ -245,7 +245,7 @@ static void op_persist_binding(void *ctx, const ble_gw_t *gws, uint8_t n)
     if (gws && b.n) memcpy(b.gw, gws, b.n * sizeof(ble_gw_t));
     /* n = 0 (factory reset): an empty record, so the console binding in the
      * identity does not come back at the next boot either */
-    (void)hal_nvm_write(NVM_BINDING, &b, sizeof(b));
+    return hal_nvm_write(NVM_BINDING, &b, sizeof(b));
 }
 
 static void op_log(void *ctx, const char *msg)

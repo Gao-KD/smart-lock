@@ -67,6 +67,9 @@ func (c *Console) sendBinding(eui uint64, gw string) {
 		return
 	}
 	d, _, _ := fl.Device(eui)
+	if d.AwaitingTech {
+		return
+	}
 	if d.State == fleet.StateBinding && len(d.BindMsgs) > 0 {
 		for _, id := range d.BindMsgs {
 			if st, ok := c.Svc.Status(id); ok && st == dispatch.StatusExpired {
@@ -176,13 +179,14 @@ func (c *Console) RegisterFleet(mux *http.ServeMux, opt FleetOptions) {
 	// Installer: scanned label + where it is.
 	mux.HandleFunc("POST /api/fleet/install", c.fleetAuth(opt, func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
-			Code     string `json:"code"`
-			Building string `json:"building"`
-			Floor    int    `json:"floor"`
-			Room     string `json:"room"`
-			Position int    `json:"position"`
-			Note     string `json:"note"`
-			Replace  bool   `json:"replace"`
+			Code      string `json:"code"`
+			Building  string `json:"building"`
+			Floor     int    `json:"floor"`
+			Room      string `json:"room"`
+			Position  int    `json:"position"`
+			Note      string `json:"note"`
+			Replace   bool   `json:"replace"`
+			PhoneOnly bool   `json:"phone_only"`
 		}
 		if !decode(w, r, &b) {
 			return
@@ -201,7 +205,13 @@ func (c *Console) RegisterFleet(mux *http.ServeMux, opt FleetOptions) {
 			kind = d.Kind
 		}
 		var d fleet.Device
-		if kind == fleet.KindGateway {
+		if b.PhoneOnly {
+			if kind != fleet.KindLock || b.Replace {
+				http.Error(w, "phone_only requires an uninstalled lock", 400)
+				return
+			}
+			d, err = c.Reg.Fleet.InstallPhone(eui, b.Building, b.Floor, b.Room)
+		} else if kind == fleet.KindGateway {
 			d, err = c.Reg.Fleet.InstallGateway(eui, b.Building, b.Floor, b.Position, b.Note)
 		} else {
 			d, err = c.Reg.Fleet.InstallLock(eui, b.Building, b.Floor, b.Room, b.Replace)

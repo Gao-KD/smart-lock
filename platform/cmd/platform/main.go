@@ -12,12 +12,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,7 +53,18 @@ func main() {
 	importKey := flag.String("import-key", "", "private key that opens the factory import files (platform importkey)")
 	installToken := flag.String("install-token", "", "token the installer page and /api/fleet need (X-Install-Token); empty = none")
 	offline := flag.Duration("offline-after", 95*time.Minute, "lock shown offline after this long without uplink (3 heartbeats + margin)")
+	iot := flag.Bool("iot", false, "on-premise IoT API only, without simulator or legacy endpoints")
 	flag.Parse()
+	if *iot {
+		if *fleetDir == "" || *embedded != "" || *tenant == "" || strings.ContainsAny(*tenant, "/+#") {
+			log.Fatal("-iot requires -fleet, valid -tenant and no embedded broker")
+		}
+		*locksim = ""
+		if !flagWasSet("http") {
+			*httpAddr = "127.0.0.1:8080"
+		}
+		*floors, *rooms, *floorsPerGW, *locksPerGW = 0, 0, 1, 0
+	}
 
 	if *embedded != "" {
 		srv := mochi.New(&mochi.Options{InlineClient: false})
@@ -76,7 +89,11 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fl, err = fleet.Open(fleet.Config{Path: filepath.Join(*fleetDir, "fleet.json"), KEK: kek, Tenant: *tenant,
+		maxPrimary := 0
+		if *iot {
+			maxPrimary = 13 // leave seven live links for neighbouring gateways
+		}
+		fl, err = fleet.Open(fleet.Config{Path: filepath.Join(*fleetDir, "fleet.json"), KEK: kek, Tenant: *tenant, MaxPrimary: maxPrimary,
 			OnGWChanged: func(ids []string) { gwPub.publish(console.FleetGatewayConfigs(gwPub.fleet, ids)) }})
 		if err != nil {
 			log.Fatal(err)
@@ -85,7 +102,12 @@ func main() {
 		log.Printf("fleet registry: %s (%d gateways)", *fleetDir, len(fl.GatewayIDs()))
 	}
 	reg := console.Registry{Tenant: *tenant, Layout: layout, Routes: console.NewRoutes(), Fleet: fl}
-	svc := dispatch.New(dispatch.Config{}, reg, console.Sealer{Fleet: fl}, pub)
+	cfg := dispatch.Config{}
+	if *iot {
+		cfg.NextID = fl.NextID
+		cfg.MaxBatchItems = 8
+	}
+	svc := dispatch.New(cfg, reg, console.Sealer{Fleet: fl, FleetOnly: *iot}, pub)
 	con := console.New(*tenant, layout, svc, *offline)
 	con.Reg = reg // one route table for dispatch and console
 	con.FleetOpt.InstallToken = *installToken
@@ -97,6 +119,16 @@ func main() {
 		con.FleetOpt.ImportKey = k
 	}
 	con.LoadFleet()
+	var handler http.Handler
+	if *iot {
+		h, err := con.IoTHandler(os.Getenv("SL_IOT_TOKEN"), os.Getenv("SL_OPS_TOKEN"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		handler = h
+	} else {
+		handler = con.Handler()
+	}
 	go con.RunBackground(context.Background()) // pulls missing lock records (READ_LOG)
 
 	if *locksim != "" {
@@ -108,38 +140,51 @@ func main() {
 		go sc.Run()
 	}
 
-	opts := mqtt.NewClientOptions().AddBroker(*brokerURL).SetClientID("platform-" + *tenant).
-		SetAutoReconnect(true).SetConnectRetry(true).SetConnectRetryInterval(time.Second).SetOrderMatters(false)
-	// BLE edition: each gateway's lock list + wrapped keys, retained on
-	// down/gw so a gateway gets it whenever it (re)connects.
-	gwCfgs := console.BLEGatewayConfigs(layout, uint64(time.Now().Unix()))
-	opts.SetOnConnectHandler(func(c mqtt.Client) {
-		log.Printf("platform connected to %s", *brokerURL)
-		for id, cfg := range gwCfgs {
-			b, _ := json.Marshal(cfg)
-			c.Publish("sl/v1/"+*tenant+"/"+id+"/down/gw", 1, true, b)
+	if *brokerURL != "" {
+		opts := mqtt.NewClientOptions().AddBroker(*brokerURL).SetClientID("platform-" + *tenant).
+			SetAutoReconnect(true).SetConnectRetry(true).SetConnectRetryInterval(time.Second).SetOrderMatters(false)
+		// BLE edition: each gateway's lock list + wrapped keys, retained on
+		// down/gw so a gateway gets it whenever it (re)connects.
+		if *iot {
+			opts.SetUsername(os.Getenv("SL_MQTT_USER")).SetPassword(os.Getenv("SL_MQTT_PASSWORD"))
 		}
-		gwPub.publish(console.FleetGatewayConfigs(fl, nil))
-		// Production: shared subscription ($share/platform/...) over several
-		// instances, see gateway/internal/topics.PlatformSubscription.
-		c.Subscribe("sl/v1/"+*tenant+"/+/up/#", 1, func(_ mqtt.Client, m mqtt.Message) {
-			gw, kind, ok := splitTopic(m.Topic())
-			if ok {
-				con.HandleUplink(gw, kind, m.Payload())
+		gwCfgs := console.BLEGatewayConfigs(layout, uint64(time.Now().Unix()))
+		opts.SetOnConnectHandler(func(c mqtt.Client) {
+			log.Print("platform connected to MQTT")
+			for id, cfg := range gwCfgs {
+				b, _ := json.Marshal(cfg)
+				c.Publish("sl/v1/"+*tenant+"/"+id+"/down/gw", 1, true, b)
 			}
+			gwPub.publish(console.FleetGatewayConfigs(fl, nil))
+			// Production: shared subscription ($share/platform/...) over several
+			// instances, see gateway/internal/topics.PlatformSubscription.
+			c.Subscribe("sl/v1/"+*tenant+"/+/up/#", 1, func(_ mqtt.Client, m mqtt.Message) {
+				gw, kind, ok := splitTopic(m.Topic())
+				if ok && (!*iot || con.AcceptGateway(gw, kind, m.Payload())) {
+					con.HandleUplink(gw, kind, m.Payload())
+				}
+			})
 		})
-	})
-	client := mqtt.NewClient(opts)
-	pub.client = client
-	con.PublishRaw = func(topic string, b []byte) { client.Publish(topic, 1, false, b) }
-	gwPub.setClient(client)
-	client.Connect()
+		client := mqtt.NewClient(opts)
+		pub.client = client
+		con.PublishRaw = func(topic string, b []byte) { client.Publish(topic, 1, false, b) }
+		gwPub.setClient(client)
+		client.Connect()
+	} else if !*iot {
+		log.Fatal("empty broker URL only supported with -iot")
+	}
 
 	con.AddEvent(0, "system", "平台启动")
-	log.Printf("web console: http://localhost%s  (building %d: %d floors x %d rooms, %d gateways)",
+	log.Printf("HTTP listener %s  (building %d: %d floors x %d rooms, %d gateways)",
 		*httpAddr, *building, *floors, *rooms, layout.Gateways())
-	srv := &http.Server{Addr: *httpAddr, Handler: con.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *httpAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 65 * time.Second}
 	log.Fatal(srv.ListenAndServe())
+}
+
+func flagWasSet(name string) bool {
+	found := false
+	flag.Visit(func(f *flag.Flag) { found = found || f.Name == name })
+	return found
 }
 
 // splitTopic: sl/v1/{tenant}/{gateway}/up/{x}
@@ -161,6 +206,9 @@ func splitTopic(t string) (gw, kind string, ok bool) {
 type mqttPublisher struct{ client mqtt.Client }
 
 func (p *mqttPublisher) Publish(_ context.Context, b dispatch.Batch) error {
+	if p.client == nil {
+		return errors.New("MQTT disabled")
+	}
 	data, err := jsonMarshal(b)
 	if err != nil {
 		return err
