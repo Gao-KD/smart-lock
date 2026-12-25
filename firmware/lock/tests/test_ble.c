@@ -1418,6 +1418,74 @@ static void test_phone_only(void)
     CHECK(app.install_mode && !node.link.phone_only && fk.adv_ms);
 }
 
+/* TIME as the platform signs it for the nonce of the last CHALLENGE. */
+static void time_msg(uint64_t eui, uint32_t unix_s, const uint8_t nonce[8], uint8_t out[SLB_PH_TIME_LEN])
+{
+    uint8_t in[15] = { 'B', 'T', 'M' };
+    out[0] = SLB_PH_TIME;
+    for (int i = 0; i < 4; i++) out[1 + i] = in[3 + i] = (uint8_t)(unix_s >> (8 * i));
+    memcpy(in + 7, nonce, 8);
+    CHECK_EQ(slp_app_mac(K_APP, eui, in, sizeof(in), out + 5), SLP_OK);
+}
+
+/* A phone-only lock whose clock is lost or runs fast: the resident's own
+ * phone brings the time, and a recorded one is worthless. */
+static void test_phone_time(void)
+{
+    static const uint8_t v[4] = { 1, 3, 0, 0 };
+    const uint32_t t0 = 1764576000u;
+    const ble_gw_t marker = { 0 };
+    uint8_t pub[9], a[SLB_PH_OPEN_LEN], np[8], t[SLB_PH_TIME_LEN], old[SLB_PH_TIME_LEN], nonce[8];
+    cur_ops = &ops_phone;
+    v11_boot(true, v, false);
+    ble_node_bind(&node, &marker, 1, 5);
+    make_pub(pub, 42, t0 + 900, 0);
+    for (unsigned i = 0; i < 2; i++) {
+        hal_host.unix_time = i ? t0 + 90000 : 0; /* battery changed / a day fast */
+        app.tm.floor = i ? t0 + 90000 : t0 - 3600;
+        app.tm.last_sync = i ? t0 + 80000 : t0 - 7200;
+        ble_node_phone_wake(&node, 30);
+        CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 31), BLE_CONN_PHONE);
+        memcpy(nonce, ph_rx + 10, 8);
+        time_msg(LOCK_EUI, t0, nonce, t);
+        phone_open(pub, ph_rx, false, a, np);
+        ble_node_on_phone_rx(&node, t, sizeof(t), 9000);
+        CHECK_EQ(ph_rx[0], SLB_PH_TIME_RSP);
+        CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+        CHECK_EQ(hal_host.unix_time, t0);
+        CHECK_EQ(app.tm.floor, t0);
+        CHECK(app.tm.last_sync <= t0);
+        /* one per connection, and the login still has its full time */
+        hal_host.unix_time = t0 + 5;
+        ble_node_on_phone_rx(&node, t, sizeof(t), 9001);
+        CHECK_EQ(hal_host.unix_time, t0 + 5);
+        ble_node_on_phone_rx(&node, a, sizeof(a), 15000);
+        CHECK_EQ(ph_rx[0], SLB_PH_RESULT);
+        CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+        ble_node_on_phone_disconnect(&node, 15001);
+        memcpy(old, t, sizeof(t));
+    }
+    /* Recorded, altered, or too late: the clock does not move. */
+    for (unsigned i = 0; i < 3; i++) {
+        hal_host.unix_time = 0;
+        ble_node_phone_wake(&node, 20000);
+        CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 20001), BLE_CONN_PHONE);
+        time_msg(LOCK_EUI, t0, ph_rx + 10, t);
+        if (i == 1) t[1] ^= 1;
+        ble_node_on_phone_rx(&node, i ? t : old, sizeof(t), i == 2 ? 20001 + SLB_PHONE_TIMEOUT_MS : 20002);
+        if (i < 2) CHECK_EQ(ph_rx[1], SLP_RESULT_DENIED);
+        CHECK_EQ(hal_host.unix_time, 0);
+        ble_node_on_phone_disconnect(&node, 20003);
+    }
+    /* docs/ble/lock-protocol.md 11.8, also in common/slpgo/ble */
+    static const uint8_t vn[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    slp_host_key_set(K_APP, (const uint8_t *)"fedcba9876543210");
+    time_msg(0x5A00000000010203ull, t0, vn, t);
+    static const uint8_t want[SLB_PH_TIME_LEN] = { 0x0d, 0x00, 0x4b, 0x2d, 0x69, 0x33, 0x9f, 0xdd, 0xbf, 0x2f, 0x5f, 0xb3, 0x5d };
+    CHECK(memcmp(t, want, sizeof(t)) == 0);
+    cur_ops = &ops;
+}
+
 /* Sends one command through a fresh maintenance session, returns its RESULT. */
 static uint8_t relay_cmd(uint8_t cmd, uint32_t msg_id, uint32_t expires, uint8_t tlv, uint32_t val)
 {
@@ -1650,6 +1718,8 @@ static int phone_pipe(void)
         ph_rx_len = 0;
         if (!strcmp(line, "setup")) {
             ble_node_maint_window(&node, now);
+        } else if (!strncmp(line, "clock ", 6)) {
+            hal_host.unix_time = (uint32_t)strtoul(line + 6, NULL, 10);
         } else if (!strcmp(line, "connect")) {
             ble_node_phone_wake(&node, now);
             if (ble_node_on_connect(&node, PHONE_ADDR, now) == BLE_CONN_GATEWAY)
@@ -1694,6 +1764,7 @@ int main(int argc, char **argv)
     RUN(test_v11_ota);
     RUN(test_v11_ota_rollback_and_bad_hash);
     RUN(test_phone_only);
+    RUN(test_phone_time);
     RUN(test_replay_after_power_loss);
     RUN(test_v11_maint_relay);
     UNIT_DONE();

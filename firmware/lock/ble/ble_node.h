@@ -103,6 +103,7 @@ typedef struct {
     ble_phone_state_t     phone;
     uint8_t               phone_nonce[SLB_PH_NONCE_LEN];
     uint32_t              phone_deadline; /* drop the phone at */
+    bool                  phone_timed;    /* this connection has had its TIME */
     uint32_t              phone_until;    /* phone-connectable until (keypad touch + 30 s) */
     bool                  adv_phone;      /* advertisement on air includes SLB_ADV_F_PHONE */
     /* v1.1: device, maintenance channel, factory reset, OTA */
