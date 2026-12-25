@@ -115,6 +115,7 @@ type Console struct {
 	FleetOpt     FleetOptions // production devices (Reg.Fleet), see fleet_http.go
 	fleetOnly    bool         // IoT listener never falls back to simulation keys
 
+	bindMu   sync.Mutex // one sendBinding at a time, taken before mu
 	mu       sync.Mutex
 	locks    map[uint64]*LockView
 	gws      map[string]*GatewayView
@@ -225,6 +226,7 @@ func (c *Console) HandleUplink(gateway, kind string, payload []byte) {
 			return
 		}
 		c.onLockUplink(eui, u)
+		c.resumeBinding(eui, gateway)
 	case "up/join":
 		var j joinMsg
 		if json.Unmarshal(payload, &j) != nil {

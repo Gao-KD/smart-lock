@@ -7,6 +7,7 @@
 
 #define SYS_MAGIC 0x53595331u /* "SYS1" */
 #define CFG_MAGIC 0x43464731u /* "CFG1" */
+#define TIME_MAGIC 0x54494D31u /* "TIM1" */
 
 typedef struct {
     uint32_t   magic;
@@ -35,6 +36,12 @@ void lock_app_save_sys(lock_app_t *a)
     (void)hal_nvm_write(LOCK_NVM_SYS, &a->sys, sizeof(a->sys));
 }
 
+static void save_time(lock_app_t *a)
+{
+    a->tm.magic = TIME_MAGIC;
+    (void)hal_nvm_write(LOCK_NVM_TIME, &a->tm, sizeof(a->tm));
+}
+
 static void save_cfg(lock_app_t *a)
 {
     cfg_nv_t nv = { .magic = CFG_MAGIC, .cfg = a->cfg };
@@ -55,6 +62,10 @@ void lock_app_load(lock_app_t *a)
         if (a->log_seq < sys.log_seq_bound) {
             a->log_seq = sys.log_seq_bound;
         }
+    }
+    lock_time_nv_t tm;
+    if (hal_nvm_read(LOCK_NVM_TIME, &tm, sizeof(tm)) == (int)sizeof(tm) && tm.magic == TIME_MAGIC) {
+        a->tm = tm;
     }
 }
 
@@ -220,6 +231,23 @@ static bool find_u8(const slp_app_reader_t *r, uint8_t type, uint8_t *out)
         return true;
     }
     return false;
+}
+
+/* TIME_SYNC also arrives through a phone, which can keep an old one: each
+ * time value is taken once, and never far behind what the lock knows. With
+ * the clock running EXPIRES_AT and the MSG_ID cache stop a copy, so a second
+ * work order within the same second is fine. */
+static slp_result_t time_sync_cmd(lock_app_t *a, uint32_t unix_s)
+{
+    uint32_t now = hal_unix_time(), known = now ? now : a->tm.floor;
+    if (unix_s < a->tm.last_sync || (now == 0 && unix_s == a->tm.last_sync) || (known > LOCK_TIME_SLACK_S && unix_s < known - LOCK_TIME_SLACK_S)) {
+        return SLP_RESULT_EXPIRED;
+    }
+    a->tm.last_sync = unix_s;
+    a->tm.floor = unix_s;
+    save_time(a); /* before the clock moves: a power cut cannot reopen it */
+    hal_set_unix_time(unix_s);
+    return SLP_RESULT_OK;
 }
 
 static slp_result_t apply_config(lock_app_t *a, const slp_app_reader_t *r)
@@ -395,8 +423,7 @@ static slp_result_t execute(lock_app_t *a, const slp_app_hdr_t *h, const slp_app
         if (!find_u32(r, SLP_TLV_UNIX_TIME, &user)) {
             return SLP_RESULT_BAD_PARAM;
         }
-        hal_set_unix_time(user);
-        return SLP_RESULT_OK;
+        return time_sync_cmd(a, user);
     case SLP_CMD_STATUS:
     case SLP_CMD_CONFIG_GET:
         return SLP_RESULT_OK;
@@ -471,6 +498,9 @@ size_t lock_app_handle_command(lock_app_t *a, const uint8_t *req, size_t req_len
     slp_result_t res;
     uint16_t count = 0xFFFF;
     uint32_t now = hal_unix_time();
+    if (now == 0 && h.cmd != SLP_CMD_FACTORY_RESET) {
+        now = a->tm.floor; /* clock lost: at least this late (AUTH_NO guards the reset) */
+    }
     if (h.expires_at != 0 && now > h.expires_at) {
         res = SLP_RESULT_EXPIRED;
     } else if (slp_msgid_seen_or_add(&a->dedup, h.msg_id)) {
@@ -723,7 +753,9 @@ slp_result_t lock_app_ble_open(lock_app_t *a, uint32_t user, uint32_t valid_to, 
         /* maintenance tokens log in and relay; they do not open the door */
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, user, SLP_RESULT_DENIED);
     }
-    if (hal_unix_time() != 0 && hal_unix_time() > valid_to) {
+    /* Clock not known (battery changed, gateway not back yet): the expiry
+     * cannot be checked, so the phone key waits; cards and PINs still work. */
+    if (hal_unix_time() == 0 || hal_unix_time() > valid_to) {
         return refuse(a, SLP_CRED_BLE_TOKEN, NULL, 0, user, SLP_RESULT_EXPIRED);
     }
     if (a->core.double_locked) {
@@ -817,7 +849,11 @@ uint16_t lock_app_doorbell(lock_app_t *a)
 void lock_app_tick(lock_app_t *a)
 {
     lock_core_tick(&a->core);
-    uint32_t now = hal_millis();
+    uint32_t now = hal_millis(), unix_now = hal_unix_time();
+    if (unix_now != 0 && unix_now - a->tm.floor >= LOCK_TIME_SAVE_S && unix_now > a->tm.floor) {
+        a->tm.floor = unix_now;
+        save_time(a);
+    }
     (void)locked_out(a); /* clears an expired lockout */
     if (a->req_until_ms && (int32_t)(now - a->req_until_ms) >= 0) {
         a->req_until_ms = 0;
@@ -830,8 +866,23 @@ void lock_app_tick(lock_app_t *a)
     }
 }
 
+void lock_app_time_on_reset(lock_app_t *a, uint32_t expires_at)
+{
+    if (a->tm.floor > expires_at || a->tm.last_sync > expires_at) {
+        a->tm.floor = a->tm.last_sync = 0;
+        save_time(a);
+    }
+}
+
+/* Time from the gateway link: fresh by challenge or frame counter, so it
+ * may also move the stored bounds back after a wrong platform clock. */
 int32_t lock_app_time_sync(lock_app_t *a, uint32_t unix_s)
 {
+    if (a->tm.floor > unix_s + LOCK_TIME_SLACK_S || a->tm.last_sync > unix_s + LOCK_TIME_SLACK_S) {
+        if (a->tm.floor > unix_s) a->tm.floor = unix_s;
+        if (a->tm.last_sync > unix_s) a->tm.last_sync = unix_s;
+        save_time(a);
+    }
     int32_t d = (int32_t)(unix_s - hal_unix_time());
     if (d > 2 || d < -2) {
         hal_set_unix_time(unix_s);

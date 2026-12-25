@@ -58,6 +58,17 @@ typedef struct {
     uint8_t  pad[3];
 } lock_sys_nv_t;
 
+/* The clock is lost with the battery, and so is the MSG_ID cache. These two
+ * bounds stay, so commands recorded earlier cannot be played back then.
+ * A record of its own: growing lock_sys_nv_t would drop AUTH_NO on update. */
+#define LOCK_TIME_SAVE_S 3600u /* store the clock once per hour (flash wear) */
+#define LOCK_TIME_SLACK_S 600u /* TIME_SYNC may correct a fast clock by this much */
+typedef struct {
+    uint32_t magic;
+    uint32_t floor;     /* the real time is not before this, 0 = unknown */
+    uint32_t last_sync; /* UNIX_TIME of the newest TIME_SYNC command accepted */
+} lock_time_nv_t;
+
 typedef struct lock_app lock_app_t;
 
 /* Commands lock_app hands to the layer above (BLE node: DEV_INFO, OTA,
@@ -135,6 +146,7 @@ struct lock_app {
     uint8_t           prompt_last_type;
     uint32_t          prompt_at_ms;
     lock_sys_nv_t     sys;
+    lock_time_nv_t    tm;
     uint8_t           fw_ver[4];           /* FW_VER of this firmware */
     uint8_t           reset_cause;         /* RESET_CAUSE of the last boot */
     const lock_app_ext_t *ext;
@@ -189,6 +201,9 @@ void lock_app_tick(lock_app_t *a);
 
 /* Wall clock from the gateway beacon. Corrects drift above 2 s; returns the
  * applied correction in seconds (0 = none). */
+/* A FACTORY_RESET authorised until expires_at was accepted: if the stored
+ * time lies beyond that, it was wrong; forget it so the lock can be set up. */
+void lock_app_time_on_reset(lock_app_t *a, uint32_t expires_at);
 int32_t lock_app_time_sync(lock_app_t *a, uint32_t unix_s);
 
 /* Samples the battery; queues SLP_EVT_BATTERY when the level changes. */

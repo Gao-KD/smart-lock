@@ -1418,6 +1418,90 @@ static void test_phone_only(void)
     CHECK(app.install_mode && !node.link.phone_only && fk.adv_ms);
 }
 
+/* Sends one command through a fresh maintenance session, returns its RESULT. */
+static uint8_t relay_cmd(uint8_t cmd, uint32_t msg_id, uint32_t expires, uint8_t tlv, uint32_t val)
+{
+    uint8_t pub[9], a[SLB_PH_OPEN_LEN], m[1 + SLP_MAX_FRAME_LEN], up[256];
+    slp_app_hdr_t h = { .cmd = cmd, .msg_id = msg_id, .expires_at = expires };
+    slp_app_writer_t w;
+    slp_app_reader_t r;
+    size_t sl;
+    uint32_t seq;
+    const uint8_t *v;
+    uint8_t l;
+    ble_node_maint_window(&node, 10);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 11), BLE_CONN_PHONE);
+    make_pub(pub, 9001, expires, SLB_TOKEN_F_MAINT);
+    maint_auth(pub, false, a);
+    ble_node_on_phone_rx(&node, a, sizeof(a), 12);
+    CHECK_EQ(node.phone, BLE_PH_MAINT);
+    slp_app_begin(&w, m + 1, SLP_MAX_FRAME_LEN, &h);
+    if (tlv) slp_app_put_u32(&w, tlv, val);
+    CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, m + 1, w.len, SLP_MAX_FRAME_LEN, &sl), SLP_OK);
+    m[0] = SLB_PH_RELAY_DOWN;
+    ble_node_on_phone_rx(&node, m, sl + 1, 13);
+    CHECK_EQ(ph_rx[0], SLB_PH_RELAY_UP);
+    size_t n = ph_rx_len - 1;
+    memcpy(up, ph_rx + 1, n);
+    CHECK_EQ(slp_app_open_up(K_APP, LOCK_EUI, up, n, &seq, &n), SLP_OK);
+    CHECK_EQ(slp_app_parse(&r, up + SLP_UPSEQ_LEN, n, &h), SLP_OK);
+    CHECK_EQ(slp_app_find(&r, SLP_TLV_RESULT, &v, &l), 1);
+    ble_node_on_phone_disconnect(&node, 14);
+    return v[0];
+}
+
+/* Old maintenance messages played back after the battery was out. */
+static void test_replay_after_power_loss(void)
+{
+    static const uint8_t v[4] = { 1, 3, 0, 0 };
+    const uint32_t t0 = 1764576000u;
+    const ble_gw_t marker = { 0 };
+    uint8_t pub[9], a[SLB_PH_OPEN_LEN], np[8];
+    cur_ops = &ops_phone;
+    v11_boot(true, v, false);
+    ble_node_bind(&node, &marker, 1, 5);
+    hal_host.unix_time = 0;
+    CHECK_EQ(relay_cmd(SLP_CMD_TIME_SYNC, 1, t0 + 120, SLP_TLV_UNIX_TIME, t0), SLP_RESULT_OK);
+    CHECK_EQ(hal_host.unix_time, t0);
+    hal_host.unix_time = t0 + 7200; /* the hourly bound is stored */
+    lock_app_tick(&app);
+
+    v11_boot(false, v, false); /* battery out: clock and MSG_ID cache are gone */
+    ble_node_bind(&node, &marker, 1, 5);
+    hal_host.unix_time = 0;
+    CHECK_EQ(relay_cmd(SLP_CMD_TIME_SYNC, 1, t0 + 120, SLP_TLV_UNIX_TIME, t0), SLP_RESULT_EXPIRED);
+    /* never executed, but issued long before the power loss */
+    CHECK_EQ(relay_cmd(SLP_CMD_TIME_SYNC, 2, 0, SLP_TLV_UNIX_TIME, t0 + 60), SLP_RESULT_EXPIRED);
+    CHECK_EQ(relay_cmd(SLP_CMD_STATUS, 3, t0 + 120, 0, 0), SLP_RESULT_EXPIRED);
+    CHECK_EQ(hal_host.unix_time, 0);
+    for (int gw = 0; gw < 2; gw++) { /* an expired resident key, both modes */
+        if (gw) {
+            v11_boot(false, v, true);
+        }
+        make_pub(pub, 45, t0 + 60, 0);
+        ble_node_phone_wake(&node, 20);
+        CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 21), BLE_CONN_PHONE);
+        phone_open(pub, ph_rx, false, a, np);
+        ble_node_on_phone_rx(&node, a, sizeof(a), 22);
+        CHECK_EQ(ph_rx[1], SLP_RESULT_EXPIRED);
+        ble_node_on_phone_disconnect(&node, 23);
+    }
+    v11_boot(false, v, false);
+    ble_node_bind(&node, &marker, 1, 5);
+    CHECK_EQ(relay_cmd(SLP_CMD_TIME_SYNC, 4, t0 + 9120, SLP_TLV_UNIX_TIME, t0 + 9000), SLP_RESULT_OK);
+    CHECK_EQ(hal_host.unix_time, t0 + 9000);
+
+    /* The gateway's time is fresh: it also repairs bounds set too far ahead. */
+    app.tm.floor = app.tm.last_sync = t0 + 900000;
+    CHECK(lock_app_time_sync(&app, t0 + 9100) != 0);
+    CHECK_EQ(app.tm.floor, t0 + 9100);
+    /* So does an authorised factory reset on a lock without a gateway. */
+    app.tm.floor = t0 + 900000;
+    lock_app_time_on_reset(&app, t0 + 9300);
+    CHECK_EQ(app.tm.floor, 0);
+    cur_ops = &ops;
+}
+
 static void test_v11_maint_relay(void)
 {
     static const uint8_t v[4] = { 1, 2, 0, 7 };
@@ -1610,6 +1694,7 @@ int main(int argc, char **argv)
     RUN(test_v11_ota);
     RUN(test_v11_ota_rollback_and_bad_hash);
     RUN(test_phone_only);
+    RUN(test_replay_after_power_loss);
     RUN(test_v11_maint_relay);
     UNIT_DONE();
 }

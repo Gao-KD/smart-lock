@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 )
 
 type Priority uint8
@@ -144,6 +146,30 @@ type Record struct {
 
 	item   Item
 	tenant string
+	cred   credRef // CRED_ADD: what it grants
+	// A later command took this grant back or replaced it: never re-send it.
+	superseded bool
+	revokedBy  uint32 // the delete that did, 0 if a newer grant replaced it
+}
+
+// credRef names the credential and member a credential command is about.
+type credRef struct {
+	id   string // CRED_TYPE and CRED_ID
+	user uint32
+}
+
+func parseCred(cmd uint8, tlv []byte) credRef {
+	m, err := slp.ParseApp(append(append(make([]byte, 0, slp.AppHdrLen+len(tlv)), make([]byte, slp.AppHdrLen)...), tlv...))
+	if err != nil {
+		return credRef{}
+	}
+	var c credRef
+	c.user, _ = m.U32(slp.TLVUserID)
+	typ, ok := m.U8(slp.TLVCredType)
+	if v, has := m.Find(slp.TLVCredID); ok && has {
+		c.id = string(append([]byte{typ}, v...))
+	}
+	return c
 }
 
 // Job groups the commands of one bulk operation.
@@ -169,6 +195,7 @@ type Service struct {
 	order  []uint32
 	jobs   map[uint64]*Job
 	parked map[uint64][]uint32 // lock -> failed management commands to resend
+	grants map[uint64][]uint32 // lock -> CRED_ADDs still valid (item.ExpiresAt), oldest first
 }
 
 func New(cfg Config, reg Registry, seal Sealer, pub Publisher) *Service {
@@ -182,7 +209,8 @@ func New(cfg Config, reg Registry, seal Sealer, pub Publisher) *Service {
 		cfg.ManagementTTL = 24 * time.Hour
 	}
 	s := &Service{cfg: cfg, reg: reg, seal: seal, pub: pub, now: time.Now,
-		recs: make(map[uint32]*Record), jobs: make(map[uint64]*Job), parked: make(map[uint64][]uint32)}
+		recs: make(map[uint32]*Record), jobs: make(map[uint64]*Job), parked: make(map[uint64][]uint32),
+		grants: make(map[uint64][]uint32)}
 	// Start ids from the clock so a restarted platform never reuses one
 	// (the lock de-duplicates by message id).
 	s.msgID.Store(uint32(time.Now().Unix()-1_700_000_000) << 4)
@@ -242,7 +270,8 @@ func (s *Service) Submit(ctx context.Context, reqs []Request) ([]uint32, error) 
 		k := key{info.Tenant, info.Gateway}
 		it := Item{MsgID: id, LockEUI: r.LockEUI, Priority: r.Priority, ExpiresAt: exp, AppPayload: payload}
 		groups[k] = append(groups[k], it)
-		s.track(&Record{MsgID: id, LockEUI: r.LockEUI, Gateway: info.Gateway, Cmd: r.Cmd, Priority: r.Priority, item: it, tenant: info.Tenant})
+		s.track(&Record{MsgID: id, LockEUI: r.LockEUI, Gateway: info.Gateway, Cmd: r.Cmd, Priority: r.Priority, item: it, tenant: info.Tenant,
+			cred: parseCred(r.Cmd, r.TLV)})
 		ids[i] = id
 	}
 
@@ -439,7 +468,9 @@ func (s *Service) OnAck(a GatewayAck) {
 		r.Reason = a.Reason
 		if rank(r.Status) < 3 {
 			r.Status = StatusFailed
-			if r.Priority >= P2Management && r.LockEUI != 0 {
+			if r.superseded {
+				r.Reason += "；已被后来的指令取代，不再补发"
+			} else if r.Priority >= P2Management && r.LockEUI != 0 {
 				// Management commands stay valid for hours: park them and
 				// re-send as soon as the lock is heard again.
 				s.parked[r.LockEUI] = append(s.parked[r.LockEUI], r.MsgID)
@@ -458,11 +489,18 @@ func (s *Service) OnAck(a GatewayAck) {
 // DUPLICATE means the lock had executed this message id before, which only
 // happens when an ACK got lost: it counts as success.
 func (s *Service) OnResult(lockEUI uint64, msgID uint32, result string) {
+	if undo, ok := s.onResult(lockEUI, msgID, result); ok {
+		// Tracked and parked like any other command if the gateway is away.
+		_, _ = s.Submit(context.Background(), []Request{undo})
+	}
+}
+
+func (s *Service) onResult(lockEUI uint64, msgID uint32, result string) (undo Request, late bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.recs[msgID]
 	if r == nil {
-		return
+		return Request{}, false
 	}
 	now := s.now()
 	if r.Group != 0 {
@@ -471,10 +509,10 @@ func (s *Service) OnResult(lockEUI uint64, msgID uint32, result string) {
 			r.ExecutedAt = now
 		}
 		r.Result = "OK"
-		return
+		return Request{}, false
 	}
 	if r.LockEUI != lockEUI {
-		return
+		return Request{}, false
 	}
 	if r.Result == "" || result != "DUPLICATE" {
 		r.Result = result
@@ -482,7 +520,12 @@ func (s *Service) OnResult(lockEUI uint64, msgID uint32, result string) {
 	if r.ExecutedAt.IsZero() {
 		r.ExecutedAt = now
 	}
+	first := r.Status != StatusExecuted
 	r.Status = StatusExecuted
+	if first && result == "OK" && r.Cmd == CmdCredAdd {
+		return s.lateGrantLocked(r)
+	}
+	return Request{}, false
 }
 
 // LockSeen is called for every uplink from a lock. Parked management
@@ -499,7 +542,7 @@ func (s *Service) LockSeen(ctx context.Context, eui uint64) int {
 	now := s.now()
 	for _, id := range ids {
 		r := s.recs[id]
-		if r == nil || r.Status != StatusFailed || now.After(r.item.ExpiresAt) {
+		if r == nil || r.superseded || r.Status != StatusFailed || now.After(r.item.ExpiresAt) {
 			continue
 		}
 		if rerr == nil && route.Gateway != "" {
@@ -550,6 +593,7 @@ func (s *Service) track(r *Record) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.supersedeLocked(r)
 	s.recs[r.MsgID] = r
 	s.order = append(s.order, r.MsgID)
 	const keep = 20000
@@ -559,6 +603,64 @@ func (s *Service) track(r *Record) {
 		}
 		s.order = append([]uint32(nil), s.order[len(s.order)-keep:]...)
 	}
+}
+
+// supersedeLocked keeps grants in step with the order the platform decided:
+// once a member, a credential or all of them are deleted, an earlier grant
+// that did not get through must not be re-sent (move-out, lost card).
+func (s *Service) supersedeLocked(r *Record) {
+	if r.LockEUI == 0 {
+		return
+	}
+	switch r.Cmd {
+	case CmdCredAdd, CmdCredDel, CmdCredClear, CmdUserDel:
+	default:
+		return
+	}
+	now := s.now()
+	keep := s.grants[r.LockEUI][:0]
+	for _, id := range s.grants[r.LockEUI] {
+		g := s.recs[id]
+		if g == nil || now.After(g.item.ExpiresAt) {
+			continue
+		}
+		hit := r.Cmd == CmdCredClear || (r.Cmd == CmdUserDel && r.cred.user != 0 && g.cred.user == r.cred.user) ||
+			((r.Cmd == CmdCredAdd || r.Cmd == CmdCredDel) && r.cred.id != "" && g.cred.id == r.cred.id)
+		if hit {
+			g.superseded = true
+			if g.Status == StatusFailed {
+				g.Reason += "；已被后来的指令取代，不再补发"
+			}
+			if r.Cmd != CmdCredAdd {
+				g.revokedBy = r.MsgID
+			}
+		}
+		keep = append(keep, id)
+	}
+	if r.Cmd == CmdCredAdd {
+		keep = append(keep, r.MsgID)
+	}
+	if len(keep) == 0 {
+		delete(s.grants, r.LockEUI)
+	} else {
+		s.grants[r.LockEUI] = keep
+	}
+}
+
+// lateGrantLocked: a gateway that was cut off delivered a grant after the
+// delete that took it back had already run. Returns the delete to repeat.
+func (s *Service) lateGrantLocked(g *Record) (Request, bool) {
+	rv := s.recs[g.revokedBy]
+	if g.revokedBy == 0 || rv == nil || rv.Status != StatusExecuted || g.cred.id == "" {
+		return Request{}, false
+	}
+	for _, id := range s.grants[g.LockEUI] {
+		if n := s.recs[id]; n != nil && n.MsgID != g.MsgID && !n.superseded && n.cred.id == g.cred.id {
+			return Request{}, false // granted again since
+		}
+	}
+	return Request{LockEUI: g.LockEUI, Cmd: CmdCredDel, Priority: P2Management, TLV: slp.EncodeTLV([]slp.TLV{
+		slp.U8(slp.TLVCredType, g.cred.id[0]), {Type: slp.TLVCredID, Value: []byte(g.cred.id[1:])}})}, true
 }
 
 func (s *Service) advance(r *Record, st Status) {

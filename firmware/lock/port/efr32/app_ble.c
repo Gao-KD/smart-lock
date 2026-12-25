@@ -294,7 +294,7 @@ static void start(void)
     uint32_t now = hal_millis();
     lock_main_init(&lm, &ops, NULL, &hooks, NULL, hal_efr32_eui(), BOARD_KEY_ID_LINK(slot), BOARD_KEY_ID_APP(slot),
                    seed | 1u, txctr, keymap, now);
-    if (hal_nvm_read(BOARD_NVM_BLE_BINDING, &b, sizeof(b)) == 0 && b.n > 0 && b.n <= SLB_MAX_GW) {
+    if (hal_nvm_read(BOARD_NVM_BLE_BINDING, &b, sizeof(b)) > 0 && b.n > 0 && b.n <= SLB_MAX_GW) {
         for (uint8_t i = 0; i < b.n; i++) {
             ble_node_set_group_keys(&lm.node, i, BOARD_KEY_ID_BLE_GRP_LINK(i), BOARD_KEY_ID_BLE_GRP_APP(i));
         }

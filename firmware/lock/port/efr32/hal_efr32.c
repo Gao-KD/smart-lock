@@ -236,7 +236,7 @@ int hal_nvm_write(uint16_t key, const void *data, size_t len)
 
 int hal_nvm_read(uint16_t key, void *data, size_t len)
 {
-    return nvm3_readData(nvm3_defaultHandle, (nvm3_ObjectKey_t)key, data, len) == ECODE_NVM3_OK ? 0 : -1;
+    return nvm3_readData(nvm3_defaultHandle, (nvm3_ObjectKey_t)key, data, len) == ECODE_NVM3_OK ? (int)len : -1;
 }
 
 uint64_t hal_efr32_eui(void) { return lock_eui; }
