@@ -1,28 +1,11 @@
-const { origin, campusLogin } = require('../../config');
+const { campusLogin } = require('../../config');
+const { configured, post } = require('../../utils/api');
+const field = require('../../utils/field');
 const ble = require('../../utils/ble');
 const proto = require('../../utils/proto');
 const titles = { open: '蓝牙开门', status: '查看门锁状态', inspect: '校时与巡检', sync: '网关补发凭证',
   activate: '激活主板', unbind: '清除数据并解绑', replace: '更换主板' };
 const roles = { student: '学生', user: '普通用户', teacher: '老师', warden: '宿管', technician: '维修人员' };
-const configured = /^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin);
-
-function post(path, data, session) {
-  return new Promise((resolve, reject) => {
-    if (!configured) return reject(new Error('请先配置学校的 HTTPS 服务地址'));
-    const url = origin + (path === 'login' ? '/campus/v1/wechat-ticket' : '/mobile/v1/' + path);
-    wx.request({
-      url, method: 'POST', data, timeout: 8000,
-      header: session ? { Authorization: 'Bearer ' + session } : {},
-      success: ({ statusCode, data }) => {
-        if (statusCode === 200) resolve(data);
-        else if (statusCode === 401) reject(new Error('授权已使用或已失效，请重新领取'));
-        else if (statusCode === 409) reject(new Error('核验未通过或已有指令待确认，请联系后台核对主板和工单'));
-        else reject(new Error('当前授权无法执行此操作'));
-      },
-      fail: () => reject(new Error('未连接学校服务，请检查校园网')),
-    });
-  });
-}
 
 async function getTicket() {
   if (campusLogin) {
@@ -39,23 +22,25 @@ async function getTicket() {
   }));
 }
 
+// Asked after the board beeped, so the answer is about a real door.
 function confirmBoard(room, id, destructive) {
   return new Promise((resolve, reject) => wx.showModal({
-    title: destructive ? '已拆下或停用旧锁？' : '确认现场主板',
+    title: '是这把锁响了吗？',
     content: room + ' · 主板尾号 ' + id.slice(-8) + (destructive
-      ? '。将清除凭证、记录、配置和绑定，旧板会恢复体验模式。请确保旧锁已隔离。'
-      : '。请确认刚才按下了这扇门内侧的设置键。'),
-    confirmText: destructive ? '确认清除' : '核验主板', confirmColor: destructive ? '#a03220' : '#096c59',
+      ? '。确认后将清除凭证、记录、配置和绑定，旧板会恢复体验模式。请确保旧锁已停用。'
+      : '。目标门锁会响一声并亮绿灯。不是这把就点“不是”。'),
+    confirmText: destructive ? '确认清除' : '是这把', cancelText: '不是', confirmColor: destructive ? '#a03220' : '#096c59',
     success: res => resolve(res.confirm), fail: () => reject(new Error('未确认操作')),
   }));
 }
 
-function serviceView(action, prepared) {
-  if (action === 'replace' && !prepared) return ['搜索新主板', '先给新主板通电，短按它的设置键。旧锁暂不操作。'];
+function serviceView(action, prepared, dead) {
+  if (action === 'replace' && dead) return ['按设置键找新主板', '装上新主板并通电，短按室内设置键。确认后房间立即转到新主板，旧主板停用。'];
+  if (action === 'replace' && !prepared) return ['按设置键找新主板', '先给新主板通电，短按它的设置键。旧锁暂不操作。'];
   if (action === 'replace') return ['核验并解绑旧板', '请先停用旧锁，再短按旧板的室内设置键。'];
-  if (action === 'activate') return ['搜索并激活', '安装好主板后，短按室内设置键再搜索。'];
-  if (action === 'unbind') return ['搜索并解绑', '确保旧锁停用并有人看管，再短按室内设置键。'];
-  return ['搜索现场主板', '核对房间并短按室内设置键，保持手机靠近门锁。'];
+  if (action === 'activate') return ['找锁并激活', '安装好主板后，短按室内设置键，再点按钮。'];
+  if (action === 'unbind') return ['找锁并解绑', '确保旧锁停用并有人看管，短按室内设置键，再点按钮。'];
+  return ['按设置键找锁', '短按这扇门的室内设置键，再点按钮，保持手机靠近门锁。'];
 }
 
 const blank = { action: '', lock: '', room: '', title: '', role: '', mode: '', replacement: '', expiry: '',
@@ -63,12 +48,33 @@ const blank = { action: '', lock: '', room: '', title: '', role: '', mode: '', r
 
 Page({
   data: Object.assign({ busy: false, configured, campusLogin }, blank),
+  onLoad() {
+    // A work order that a staff member opened with their own key.
+    const app = getApp();
+    const order = app.order;
+    app.order = null;
+    if (!order) return;
+    this.staff = true;
+    this.session = order.session;
+    this.show(order);
+    if (order.proven) {
+      this.provenUntil = Date.now() + 100000;
+      this.proceed();
+    }
+  },
   onUnload() { this.closed = true; this.forget(); ble.closeAdapter(); },
   forget() {
     this.session = this.key = this.receipts = this.preparation = null;
     this.spares = [];
+    this.anySpare = this.dead = false;
+    this.provenUntil = 0;
   },
-  clear() { this.forget(); this.setData(Object.assign({}, blank)); },
+  clear() {
+    this.forget();
+    if (this.staff) { wx.navigateBack(); return; }
+    this.setData(Object.assign({}, blank));
+  },
+  openStaff() { wx.navigateTo({ url: '/pages/staff/staff' }); },
   async run(task) {
     if (this.data.busy || this.closed) return;
     this.setData({ busy: true, status: '', error: false });
@@ -78,8 +84,10 @@ Page({
   },
   show(info) {
     if (!titles[info.action] || !roles[info.role] || !/^[a-f0-9]{16}$/.test(info.lock)) throw new Error('授权数据有误');
-    const [button, hint] = serviceView(info.action, false);
     this.spares = info.spares || [];
+    this.anySpare = info.any_spare === true;
+    this.dead = info.old_dead === true;
+    const [button, hint] = serviceView(info.action, false, this.dead);
     this.setData({
       action: info.action, role: roles[info.role], title: titles[info.action] +
         (info.action === 'sync' ? '（' + info.count + ' 条）' : ''), lock: info.lock, room: info.room,
@@ -141,36 +149,61 @@ Page({
       }
       const spare = action === 'replace' && !this.data.replacement;
       if (spare && this.preparation) return this.prepare();
-      progress('正在搜索工单范围内的主板');
-      const device = await ble.findServiceBoard(spare ? this.spares : [lock]);
-      if (this.closed) return;
-      if (!(await confirmBoard(this.data.room, device.eui, !spare && ['replace', 'unbind'].includes(action)))) {
-        progress('已取消，未发送指令');
-        return;
+      let proof = '';
+      if (spare || !(this.provenUntil > Date.now())) {
+        const destructive = !spare && ['replace', 'unbind'].includes(action);
+        progress('正在找刚按过设置键的门锁');
+        const devices = (await ble.findPressed()).filter(d => spare
+          ? d.eui !== lock && (this.anySpare || this.spares.includes(d.eui)) : d.eui === lock);
+        const picked = await field.pick(devices, {
+          progress, stopped: () => this.closed,
+          challenge: eui => post('field', { lock: eui }, this.session),
+          prove: (device, challenge) => ble.prove(device, challenge, () => {}),
+          confirm: eui => confirmBoard(this.data.room, eui, destructive),
+        });
+        if (this.closed) return;
+        proof = picked.proof;
+        if (spare) {
+          this.preparation = { lock: picked.eui, proof };
+          return this.prepare();
+        }
       }
-      const challenge = await post('field', { lock: device.eui }, this.session);
-      if (challenge.lock !== device.eui || this.closed) throw new Error('现场设备不匹配');
-      progress('正在核验主板身份');
-      const proof = await ble.prove(device, challenge, () => {});
-      if (this.closed) return;
-      if (spare) {
-        this.preparation = { lock: device.eui, proof };
-        return this.prepare();
-      }
-      const pkg = await post('package', { lock, proof }, this.session);
-      if (pkg.lock !== lock || this.closed) throw new Error('工单设备不符');
-      progress('主板已核验，等待重新连接');
-      const confirmed = await ble.findLock(lock, 10000, () => {});
-      if (!confirmed || !confirmed.small || this.closed) throw new Error('连接中断，请核对工单后重试');
-      this.receipts = await ble.maintain(confirmed, pkg, progress);
-      this.setData({ pending: true });
-      await this.upload();
+      await this.activate(proof);
     });
   },
+  // Fetches the signed package and runs it on the board.
+  async activate(proof = '') {
+    const { lock } = this.data;
+    const progress = status => { if (!this.closed) this.setData({ status }); };
+    const pkg = await post('package', { lock, proof }, this.session);
+    this.provenUntil = 0; // the platform accepts it once
+    if (pkg.lock !== lock || this.closed) throw new Error('工单设备不符');
+    progress('主板已核验，等待重新连接');
+    const confirmed = await ble.findLock(lock, 10000, () => {});
+    if (!confirmed || !confirmed.small || this.closed) throw new Error('连接中断，请核对工单后重试');
+    this.receipts = await ble.maintain(confirmed, pkg, progress);
+    this.setData({ pending: true });
+    await this.upload();
+  },
+  // The board proved itself a moment ago: go on without a second press.
+  proceed() { return this.run(() => this.activate()); },
   async prepare() {
-    const res = await post('prepare', this.preparation, this.session);
+    let res;
+    try { res = await post('prepare', this.preparation, this.session); }
+    catch (error) {
+      if (error.status) this.preparation = null; // refused: search again. A lost answer is sent again.
+      throw error;
+    }
     if (res.prepared !== this.preparation.lock) throw new Error('备件确认失败');
     this.preparation = null;
+    if (res.next) {
+      // Dead old board: the room already belongs to the new one.
+      this.show(res.next);
+      this.provenUntil = Date.now() + 100000;
+      if (res.next.phone_only) return this.activate();
+      this.setData({ replacement: '', status: '房间已转到新主板，附近网关会自动完成绑定。没有网关时再点按钮激活' });
+      return;
+    }
     const [button, hint] = serviceView('replace', true);
     this.setData({ replacement: res.prepared, button, hint, status: '新板已核验，旧板尚未解绑' });
   },

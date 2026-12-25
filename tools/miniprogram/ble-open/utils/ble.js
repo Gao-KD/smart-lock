@@ -100,19 +100,18 @@ async function findLock(eui, ms, log, setup = false) {
   return l;
 }
 
-// Only an allocated mainboard with a fresh indoor-button advertisement
-// can be selected. Never choose the strongest signal in a corridor.
-async function findServiceBoard(allowed, ms = 3500) {
+// Every board whose indoor button was pressed within the last minute, nearest
+// first. Several doors can answer in a corridor and signal strength does not
+// tell them apart: the caller lets each one beep (utils/field.js).
+async function findPressed(ms = 4000) {
   const seen = new Map();
   const stop = await startScan(device => {
-    if (device.setup && device.small && device.phone && allowed.includes(device.eui)) {
-      seen.set(device.deviceId + '/' + device.eui, device);
-    }
+    if (!device.setup || !device.small || !device.phone) return;
+    const known = seen.get(device.eui);
+    if (!known || device.rssi > known.rssi) seen.set(device.eui, device);
   });
   try { await sleep(ms); } finally { await stop(); }
-  if (!seen.size) throw new Error('未发现工单指定主板，请短按室内设置键再搜索，并确认固件支持现场核验');
-  if (seen.size !== 1) throw new Error('有多块主板同时处于维修状态，请只保留目标板后重试');
-  return seen.values().next().value;
+  return Array.from(seen.values()).sort((a, b) => b.rssi - a.rssi);
 }
 
 function randomBytes(n) {
@@ -259,4 +258,4 @@ const openDoor = (device, key, log) => transact(device, key, log, false);
 const maintain = (device, pkg, log) => transact(device, pkg, log, true);
 const prove = (device, challenge, log) => transact(device, challenge, log, true);
 
-module.exports = { openAdapter, closeAdapter, startScan, findLock, findServiceBoard, openDoor, maintain, prove, sleep };
+module.exports = { openAdapter, closeAdapter, startScan, findLock, findPressed, openDoor, maintain, prove, sleep };
