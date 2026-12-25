@@ -185,10 +185,12 @@ static void test_keypad_and_bell(void)
         lock_main_keys(&m, 0, t + 50);
     }
     CHECK_EQ(m.keypad_entries, 1u);
+    CHECK_EQ(hal_host.key_beeps, 7); /* every digit and the '#' */
     CHECK(m.app.evq_count >= 1); /* denied attempt recorded, waiting for the link */
     uint8_t before = m.app.evq_count;
     lock_main_keys(&m, 1u << 12, t + 500);
     CHECK_EQ(m.bells, 1u);
+    CHECK_EQ(hal_host.key_beeps, 7); /* the bell has its own sound */
     CHECK_EQ(m.app.evq_count, before + 1);
     /* wake-up schedule covers the keypad idle timeout */
     uint32_t next = lock_main_tick(&m, t + 600);

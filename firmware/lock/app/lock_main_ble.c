@@ -35,6 +35,9 @@ void lock_main_keys(lock_main_t *m, uint16_t bitmap, uint32_t now)
     if (a & KP_WAKE) {
         ble_node_phone_wake(&m->node, now); /* a phone key may be about to connect */
     }
+    if (a & (KP_DIGIT | KP_FULL | KP_CLEAR | KP_SUBMIT)) {
+        hal_prompt(HAL_PROMPT_KEY, 0); /* "di" for every key the keypad took */
+    }
     if (a && m->hooks && m->hooks->keypad_feedback) {
         m->hooks->keypad_feedback(m->hctx, a);
     }

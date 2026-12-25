@@ -52,6 +52,17 @@ void hal_indicate(hal_indication_t ind)
     hal_host.ind_calls++;
 }
 
+void hal_prompt(hal_prompt_t p, uint8_t cred_type)
+{
+    if (p == HAL_PROMPT_KEY) {
+        hal_host.key_beeps++;
+        return;
+    }
+    hal_host.last_prompt = p;
+    hal_host.last_prompt_type = cred_type;
+    hal_host.prompt_calls++;
+}
+
 int hal_nvm_write(uint16_t key, const void *data, size_t len)
 {
     if (len > NVM_MAX) {

@@ -31,7 +31,7 @@ for b in "PCA10056 -DNRF52840_XXAA -DGW_MAX_CONNS=20 -DGW_MAX_LOCKS=30u -DSLP_HO
   done
   if [[ -d "$LK" ]]; then
     LI=(-I "$LK" -I "$LK/config" -I "$GW" -I lock/hal -I lock/core -I lock/credential -I lock/app -I lock/mac -I lock/ble -I lock/drivers)
-    for f in "$LK"/*.c lock/core/*.c lock/credential/*.c lock/app/lock_app.c lock/app/lock_ota.c lock/app/lock_main_ble.c lock/mac/*.c \
+    for f in "$LK"/*.c lock/core/*.c lock/credential/*.c lock/app/lock_app.c lock/app/lock_ota.c lock/app/lock_voice.c lock/app/lock_main_ble.c lock/mac/*.c \
              lock/ble/*.c lock/drivers/keypad.c; do
       cm=""; [[ $name == PCA10040 ]] && cm=-DCRED_MAX=200
       "$CC" "${BASE[@]}" -DBOARD_$name $cm -DSLP_HOST_MAX_KEYS=12 -DSLP_HOST_SESSION_KEYS=4 "${LI[@]}" -c "$f" -o /dev/null

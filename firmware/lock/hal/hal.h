@@ -35,6 +35,20 @@ typedef enum {
 } hal_indication_t;
 void hal_indicate(hal_indication_t ind);
 
+/* Audible prompts decided by the portable code (lock_main_ble.c, lock_app.c);
+ * the port only maps each to a sound: a buzzer pattern, a voice clip, or
+ * nothing. Must not block for long (key beeps come while the user types).
+ * cred_type: SLP_CRED_* for CRED_ADDED / CRED_DELETED, otherwise 0. */
+typedef enum {
+    HAL_PROMPT_KEY,           /* keypad key accepted: short "di" */
+    HAL_PROMPT_CRED_ADDED,    /* platform (or phone relay) added a credential */
+    HAL_PROMPT_CRED_DELETED,  /* ... deleted one */
+    HAL_PROMPT_CRED_FULL,     /* add refused: credential store full */
+    HAL_PROMPT_USER_DELETED,  /* all credentials of one member deleted */
+    HAL_PROMPT_CREDS_CLEARED  /* every credential deleted */
+} hal_prompt_t;
+void hal_prompt(hal_prompt_t p, uint8_t cred_type);
+
 /* Battery voltage in millivolts (divider enabled only while sampling). */
 uint16_t hal_battery_mv(void);
 

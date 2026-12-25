@@ -616,6 +616,77 @@ static void test_remote_unlock_needs_request(void)
     CHECK_EQ(send_cmd(&w, req, NULL), SLP_RESULT_NEED_REQUEST);
 }
 
+/* Credential changes from the platform are announced once per burst
+ * (hal_prompt); retransmissions say nothing. */
+static void test_credential_prompts(void)
+{
+    setup();
+    const uint8_t uid1[4] = {1, 2, 3, 4}, uid2[4] = {5, 6, 7, 8};
+    add_card(uid1, 4, 0, 0, 7001);
+    CHECK_EQ(hal_host.prompt_calls, 1);
+    CHECK_EQ(hal_host.last_prompt, HAL_PROMPT_CRED_ADDED);
+    CHECK_EQ(hal_host.last_prompt_type, SLP_CRED_CARD_UID);
+    /* the same command again (lost result): DUPLICATE, no second prompt */
+    {
+        uint8_t req[64], rsp[64];
+        slp_app_writer_t w;
+        build(req, sizeof(req), SLP_CMD_CRED_ADD, 7001, 0, &w);
+        slp_app_put_u8(&w, SLP_TLV_CRED_TYPE, SLP_CRED_CARD_UID);
+        slp_app_put(&w, SLP_TLV_CRED_ID, uid1, 4);
+        size_t n = lock_app_handle_command(&app, req, w.len, rsp, sizeof(rsp));
+        CHECK_EQ(result_of(rsp, n, 7001), SLP_RESULT_DUPLICATE);
+    }
+    CHECK_EQ(hal_host.prompt_calls, 1);
+    /* a burst of cards: still one prompt */
+    hal_host_advance(500);
+    add_card(uid2, 4, 0, 0, 7002);
+    CHECK_EQ(hal_host.prompt_calls, 1);
+    /* after a quiet spell it is announced again */
+    hal_host_advance(LOCK_PROMPT_QUIET_MS);
+    const uint8_t uid3[4] = {9, 9, 9, 9};
+    add_card(uid3, 4, 0, 0, 7003);
+    CHECK_EQ(hal_host.prompt_calls, 2);
+    /* another kind of change is announced at once */
+    CHECK_EQ(add_password("246810", 3, 0, 0, NULL), SLP_RESULT_OK);
+    CHECK_EQ(hal_host.prompt_calls, 3);
+    CHECK_EQ(hal_host.last_prompt_type, SLP_CRED_PASSWORD);
+    {
+        uint8_t req[64];
+        slp_app_writer_t w;
+        build(req, sizeof(req), SLP_CMD_CRED_DEL, ++next_id, 0, &w);
+        slp_app_put_u8(&w, SLP_TLV_CRED_TYPE, SLP_CRED_CARD_UID);
+        slp_app_put(&w, SLP_TLV_CRED_ID, uid1, 4);
+        CHECK_EQ(send_cmd(&w, req, NULL), SLP_RESULT_OK);
+    }
+    CHECK_EQ(hal_host.last_prompt, HAL_PROMPT_CRED_DELETED);
+    CHECK_EQ(hal_host.last_prompt_type, SLP_CRED_CARD_UID);
+    {
+        uint8_t req[64];
+        slp_app_writer_t w;
+        build(req, sizeof(req), SLP_CMD_USER_DEL, ++next_id, 0, &w);
+        slp_app_put_u32(&w, SLP_TLV_USER_ID, 3);
+        CHECK_EQ(send_cmd(&w, req, NULL), SLP_RESULT_OK);
+    }
+    CHECK_EQ(hal_host.last_prompt, HAL_PROMPT_USER_DELETED);
+    CHECK_EQ(send_simple(SLP_CMD_CRED_CLEAR, ++next_id, 0), SLP_RESULT_OK);
+    CHECK_EQ(hal_host.last_prompt, HAL_PROMPT_CREDS_CLEARED);
+    int calls = hal_host.prompt_calls;
+    /* store full: the refusal is announced */
+    uint8_t res = SLP_RESULT_OK;
+    for (uint32_t i = 0; i <= CRED_MAX && res == SLP_RESULT_OK; i++) {
+        uint8_t req[64];
+        slp_app_writer_t w;
+        uint8_t uid[4] = {0xA0, (uint8_t)(i >> 16), (uint8_t)(i >> 8), (uint8_t)i};
+        build(req, sizeof(req), SLP_CMD_CRED_ADD, ++next_id, 0, &w);
+        slp_app_put_u8(&w, SLP_TLV_CRED_TYPE, SLP_CRED_CARD_UID);
+        slp_app_put(&w, SLP_TLV_CRED_ID, uid, 4);
+        res = send_cmd(&w, req, NULL);
+    }
+    CHECK_EQ(res, SLP_RESULT_FULL);
+    CHECK_EQ(hal_host.last_prompt, HAL_PROMPT_CRED_FULL);
+    CHECK_EQ(hal_host.prompt_calls, calls + 2); /* one "added" for the burst, one "full" */
+}
+
 static void test_read_log_and_time_sync(void)
 {
     setup();
@@ -786,6 +857,7 @@ int main(void)
     RUN(test_ble_offline_token);
     RUN(test_remote_unlock_needs_request);
     RUN(test_read_log_and_time_sync);
+    RUN(test_credential_prompts);
     RUN(test_uplink_queue_ack_and_retry);
     RUN(test_mac_loss_and_rejoin_backoff);
     UNIT_DONE();

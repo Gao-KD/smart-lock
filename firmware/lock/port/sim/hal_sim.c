@@ -55,6 +55,12 @@ void hal_indicate(hal_indication_t ind)
     hal_sim_cur->ind_calls++;
 }
 
+void hal_prompt(hal_prompt_t p, uint8_t cred_type)
+{
+    (void)p; /* the simulator has no speaker */
+    (void)cred_type;
+}
+
 /* Credentials live in RAM for the simulator (NVM3 on EFR32). */
 int hal_nvm_write(uint16_t key, const void *data, size_t len)
 {
