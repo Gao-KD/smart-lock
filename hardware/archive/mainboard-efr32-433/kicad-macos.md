@@ -1,19 +1,21 @@
-# 在 macOS 上用 KiCad 画门锁主板并在嘉立创打样
+# 在 macOS 上用 KiCad 画门锁主板并在嘉立创打样（已停用）
 
-工程在 [`hardware/mainboard/`](../../hardware/mainboard/)：原理图、封装、BOM 已经做好，PCB 是导入了网表的空板，布局布线由你来做。工程说明、打板前必须补齐的项目和布局要点见 [hardware/mainboard/README.md](../../hardware/mainboard/README.md)。
+> **已停用，不要照此打样或采购。** 这是早期 EFR32FG28 + 433 MHz 方案的存档。现行方案是纯蓝牙，门锁主控待定，见 [硬件交付说明](../../../docs/hardware/handoff.md)。
+
+工程在 本目录：原理图、封装、BOM 已经做好，PCB 是导入了网表的空板，布局布线由你来做。工程说明、打板前必须补齐的项目和布局要点见 [README.md](README.md)。
 
 > 网站界面和菜单名称会随版本变化，以你看到的为准。
 
 ## 1. 安装 KiCad
 
 1. 到 kicad.org 下载页选 macOS，下载 KiCad 安装包（dmg），拖进“应用程序”。也可以用 Homebrew：`brew install --cask kicad`。
-2. 工程是 KiCad 8 格式，用 KiCad 8.0.x 最稳。用更新的 9.x 也能打开，保存时会升级文件格式，升级后旧版 KiCad 就打不开了，团队里统一一个版本即可。
+2. 工程是 KiCad 8 格式，用 KiCad 8.0.x 最稳。用更新的版本（9.x、10.x）也能打开，但保存时会升级文件格式，升级后旧版 KiCad 就打不开了，团队里统一一个版本即可。
 3. 第一次打开 KiCad 时，提示配置全局符号库/封装库，选“复制默认的全局库表（推荐）”。官方库随安装包一起装好，不用另外下载。
 
 ## 2. 打开工程
 
 1. 把仓库克隆到本地（`git clone`，或在 GitHub 上下载 ZIP 解压）。
-2. 双击 `hardware/mainboard/smart-lock-mainboard.kicad_pro`，或在 KiCad 里“文件 → 打开工程”。
+2. 双击 `hardware/archive/mainboard-efr32-433/smart-lock-mainboard.kicad_pro`，或在 KiCad 里“文件 → 打开工程”。
 3. 工程自带库表（`sym-lib-table`、`fp-lib-table`），会自动加载工程库 `smartlock`（EFR32FG28、TPS629210、DRV5032、电源符号、弹簧天线焊盘），不用手动导入。如果提示找不到 `smartlock` 库：“偏好设置 → 管理符号库 → 工程专用库”里确认路径是 `${KIPRJMOD}/lib/smartlock.kicad_sym`，封装库同理。
 
 ## 3. 推荐装两个插件
@@ -26,7 +28,7 @@
 ## 4. 完善原理图
 
 1. 打开原理图（顶层页双击进入各分页）。每页顶部有蓝色说明文字，写了这一页要核对的事项。
-2. 按 [README 的“打板前必须补的地方”](../../hardware/mainboard/README.md#打板前必须补的地方) 补齐射频匹配取值等内容：到 Silicon Labs 官网 xG28 开发套件页面下载 BRD4401C 的原理图和 PCB 设计文件，照抄射频、去耦和晶振部分。
+2. 按 [README 的“打板前必须补的地方”](README.md#打板前必须补的地方) 补齐射频匹配取值等内容：到 Silicon Labs 官网 xG28 开发套件页面下载 BRD4401C 的原理图和 PCB 设计文件，照抄射频、去耦和晶振部分。
 3. 改元件值或料号：选中符号按 E 打开属性，改“值”和 `LCSC` 字段（C 开头的编号）。
 4. 每次改完运行“检查 → 电气规则检查（ERC）”，保持 0 错误。
 
@@ -56,7 +58,7 @@
 ### 手动导出
 
 1. **Gerber**：“文件 → 制造输出 → Gerber”。勾选 F.Cu、In1.Cu、In2.Cu、B.Cu、F.Paste、B.Paste、F.SilkS、B.SilkS、F.Mask、B.Mask、Edge.Cuts；勾选“使用 Protel 文件扩展名”。点“绘制”，再点“生成钻孔文件”，格式选 Excellon、单位 mm。把输出目录里所有文件打成一个 zip。
-2. **BOM**：仓库里已有 [`production/bom_jlcpcb.csv`](../../hardware/mainboard/production/bom_jlcpcb.csv)（列为 Comment、Designator、Footprint、LCSC Part #）。改过原理图后需要重新生成：用 Fabrication Toolkit，或者原理图编辑器“工具 → 生成物料清单”，字段选值、位号、封装、LCSC，按值+封装分组，导出 CSV 后把表头改成上面四列。
+2. **BOM**：仓库里已有 [`production/bom_jlcpcb.csv`](production/bom_jlcpcb.csv)（列为 Comment、Designator、Footprint、LCSC Part #）。改过原理图后需要重新生成：用 Fabrication Toolkit，或者原理图编辑器“工具 → 生成物料清单”，字段选值、位号、封装、LCSC，按值+封装分组，导出 CSV 后把表头改成上面四列。
 3. **坐标文件**：“文件 → 制造输出 → 元件放置文件（.pos）”，格式 CSV、单位 mm、单个文件。打开后把表头改成嘉立创要求的 `Designator, Mid X, Mid Y, Layer, Rotation`（Ref→Designator，PosX→Mid X，PosY→Mid Y，Side→Layer，Rot→Rotation）。
 
 ## 7. 在嘉立创下单（PCB + SMT 贴片）
@@ -78,4 +80,4 @@
 
 ## 8. 板子到手后
 
-按 [board-spec.md 第 9 节](board-spec.md#9-板子到手后) 和 [`firmware/lock/port/efr32/README.md`](../../firmware/lock/port/efr32/README.md) 走：不上电量短路 → 限流 100 mA 上电看 3V3 和静态电流 → 烧自检程序逐项检查 → RAIL Test 调 433 MHz 匹配 → 交回软件联调。
+按 [board-spec.md 第 9 节](board-spec.md#9-板子到手后) 和 [`firmware/lock/port/efr32/README.md`](../../../firmware/lock/port/efr32/README.md) 走：不上电量短路 → 限流 100 mA 上电看 3V3 和静态电流 → 烧自检程序逐项检查 → RAIL Test 调 433 MHz 匹配 → 交回软件联调。

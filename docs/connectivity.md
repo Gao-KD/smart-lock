@@ -1,5 +1,7 @@
 # 连接与低功耗策略
 
+> **433 MHz 方案已停用**，本文只作设计存档。现行纯蓝牙方案见 [ble/protocol.md](ble/protocol.md) 和[硬件交付说明](hardware/handoff.md)。
+
 > 433 空口采用“同步唤醒”：网关不发信标，只在有数据时发射；门锁每秒嗅探约 1 ms 前导码，靠每次上行收到的加密 ACK 对齐时隙和校时。设计细节和合规考虑见 [radio-plan.md](radio-plan.md)。
 
 门锁靠 4 节 AA 电池工作，同时要求平台的指令（包括整栋楼批量下发）秒级到锁。本文说明门锁在各种网络状况下怎么收发、怎么省电、断网时怎么办。功能本身见 [lock-features.md](lock-features.md)。

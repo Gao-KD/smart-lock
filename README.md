@@ -14,7 +14,7 @@
 
 无网关房间也必须先激活。出厂体验模式允许任意卡和体验密码开门，不得直接交付。运行 `scripts/test-access.sh` 可用主机验证 Go 平台、微信端 JS 和 C 门锁协议。启用校内接口使用 `-iot`，下方模拟器保留调试和模拟密钥接口，只在隔离环境使用。
 
-## 早期 433 MHz 方案和模拟指标
+## 早期 433 MHz 方案和模拟指标（已停用）
 
 以下容量、射频方案和指标仅针对原有 433 MHz 设计。
 
@@ -42,18 +42,18 @@ scripts/demo.sh all                                          # Docker: docker co
 
 ## 纯蓝牙版（BLE 网关）
 
-走廊内按实测布置网关。两台互备建议从每台主带 10 把开始，门锁与网关保持 BLE 常连接（锁每 1 s 听一次），白名单 + 挑战应答认证，每把锁绑定主/备两台网关（主网关断电约 66 s 后邻居接管），开门凭证在锁内本地校验。帧格式、两层加密、门锁业务逻辑、平台下发服务与 433 版共用。协议（锁↔网关、网关↔平台）见 **[docs/ble/protocol.md](docs/ble/protocol.md)**。
+走廊内按实测布置网关。每台网关最多主管 13 把锁，两台互备时每台 10 把（共 20 条连接，其余留给邻居断电时接管），门锁与网关保持 BLE 常连接（锁每 1 s 听一次），白名单 + 挑战应答认证，每把锁绑定主/备两台网关（主网关断电约 66 s 后邻居接管），开门凭证在锁内本地校验。帧格式、两层加密、门锁业务逻辑、平台下发服务与 433 版共用。协议（锁↔网关、网关↔平台）见 **[docs/ble/protocol.md](docs/ble/protocol.md)**。
 
 **给门锁开发方的完整对接协议**（连接网关、连接手机、注册绑定、下发、查询、上报、恢复出厂、OTA、产测写号、示例报文、合规测试）：**[docs/ble/lock-protocol.md](docs/ble/lock-protocol.md)**。
 
 ```sh
-scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网关 + 平台，http://localhost:8080
+scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网关 + 平台，http://localhost:8080（每台 20 把，是压力测试，不是部署建议）
 (cd platform && go run ./cmd/bledemo all)  # 端到端场景：连接、批量发卡、高峰、网关断电切换、单锁遮挡
 ```
 
 真机台架（nRF52840 DK）：**[蓝牙网关](docs/gateway/nrf52840-dk.md)**（DK + W5500 以太网，20 条 BLE 连接；接线、编译烧录、配置、联调）和 **[门锁原型](docs/ble/dk-lock-prototype.md)**（同一块 DK 烧门锁固件，按键/串口模拟刷卡、键盘、门磁）。两块 DK 加电脑上的演示平台，就能跑通远程开门、发卡、记录上传、断网补传。旧的 nRF52 DK（nRF52832）见 [docs/gateway/nrf52-w5500.md](docs/gateway/nrf52-w5500.md)。
 
-**门锁芯片待定**。现有开发板作为协议参考，保留nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr，`firmware/lock/port/ncs`）和量产主板引脚方案见 **[docs/ble/nrf54l15-lock.md](docs/ble/nrf54l15-lock.md)**。
+**量产门锁芯片待定**，计划用国产蓝牙芯片，[选型要求](docs/hardware/handoff.md#3-门锁芯片选型要求)已写明。nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr，`firmware/lock/port/ncs`）只作开发参考，见 [docs/ble/nrf54l15-lock.md](docs/ble/nrf54l15-lock.md)。
 
 ## 目录
 
@@ -64,7 +64,7 @@ scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网�
 | `firmware/lock` | 门锁固件：锁状态机（含反锁、门磁）、凭证库（校园卡只读卡号、密码、周期/次数/冻结）、离线密码、蓝牙令牌、告警与记录日志、命令处理、锁端 MAC（ACK 同步、假唤醒防护、失联重连、上行确认重发）、硬件抽象 | C99 |
 | `firmware/lock/port/nrf52` | Nordic DK 门锁原型（nRF52840 DK / nRF52 DK）：同一份门锁逻辑跑在 SoftDevice 上，按键/LED/串口模拟读卡、键盘、电机，台架联调网关用，见 [dk-lock-prototype.md](docs/ble/dk-lock-prototype.md) | C |
 | `firmware/lock/port/ncs` | nRF54L15 DK 门锁原型（nRF Connect SDK / Zephyr）：同一份门锁逻辑跑在 Zephyr 蓝牙主机 + SoftDevice Controller 上，见 [nrf54l15-lock.md](docs/ble/nrf54l15-lock.md) | C |
-| `firmware/lock/port/efr32` | EFR32FG28 移植层：定稿引脚表 `board.h`、板级驱动、PSA 加密、板级自检程序（射频/蓝牙/模组驱动待实现，见该目录 README） | C |
+| `firmware/lock/port/efr32` | EFR32FG28 移植层（对应主板已停用，留作参考）：引脚表 `board.h`、板级驱动、PSA 加密、板级自检程序（射频/蓝牙/模组驱动待实现，见该目录 README） | C |
 | `firmware/lock/port/sim` | 模拟平台：locksim（数百把虚拟锁 + 模拟空口 + 模拟射频协处理器） | C |
 | `firmware/rcp` | 网关射频协处理器固件（待实现） | C |
 | `gateway` | 网关主机程序：入网、锁表与信道/时隙分配、按周期的优先级调度、周期内插入紧急指令、链路层加密与防重放、上行 ACK、MQTT 桥接 | Go |
@@ -74,13 +74,13 @@ scripts/blesim.sh                          # 160 把虚拟锁 + 8 台蓝牙网�
 
 ## 硬件
 
-- **[主板设计规格 rev A](docs/hardware/board-spec.md)**：可直接画板的电源树、定稿引脚表、各模块参考电路、FPC 定义、BOM、检查清单
-- **[主板 KiCad 8 工程](hardware/mainboard/README.md)**：按规格生成的分层原理图、封装、嘉立创 BOM（带 LCSC 编号）、导入网表的 4 层空板；ERC 0 违规，引脚与 `board.h` 逐脚核对
-- [macOS 上用 KiCad 画板并在嘉立创下单](docs/hardware/kicad-macos.md)
-- **[硬件交付说明](docs/hardware/handoff.md)****：给硬件工程师的平台选型、BOM 与频段采购、接口约束、软硬件分工、验收标准（含频段合规风险）
-- [EFR32 移植层说明](firmware/lock/port/efr32/README.md)：固件怎么编译、烧录，哪些已完成
-- [测试购买清单](docs/hardware/purchase-list.md)
-- [嘉立创 EDA 原理图与 PCB 指南](docs/hardware/pcb-guide.md)
+现行方案是纯蓝牙：网关用 nRF52840，量产门锁用国产蓝牙芯片，**型号未定**。
+
+- **[硬件交付说明](docs/hardware/handoff.md)**：硬件工程师先看这篇。现在能做什么、芯片选型要求、分工和验收
+- [门锁主板和前面板规格](docs/hardware/board-spec.md)：电源、信号清单、各部分电路；主控和引脚留空
+- [门锁原理图和 PCB 指南](docs/hardware/pcb-guide.md)、[采购清单](docs/hardware/purchase-list.md)
+- [网关板 SL-GW-A](hardware/gateway/README.md)：嘉立创 EDA 工程，待打样验证
+- [旧 EFR32FG28 + 433 MHz 主板](hardware/archive/mainboard-efr32-433/README.md)：**已停用，不要照着打样**
 
 ## 构建与测试
 

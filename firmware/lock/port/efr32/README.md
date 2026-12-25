@@ -1,5 +1,7 @@
 # EFR32FG28 门锁主板移植层
 
+> 对应的 433 MHz 主板已停用。本目录保留作移植参考和自动测试，不是量产方案，见[硬件交付说明](../../../../docs/hardware/handoff.md)。
+
 本目录是门锁主板（EFR32FG28B322F1024IM68）的板级代码。上层的门锁逻辑、凭证、协议、MAC（`firmware/lock/core|credential|app|mac`、`common/slp`）和主机测试、模拟平台跑的是同一份代码；这里只负责把它们接到真实硬件上。
 
 | 文件 | 内容 | 状态 |
@@ -30,4 +32,4 @@
 
 ## 修改引脚
 
-硬件如果必须改某个信号的引脚：只改 `board.h`（同时改 [board-spec.md](../../../../docs/hardware/board-spec.md) 的表），然后在仓库根目录跑 `cmake --build build && ctest --test-dir build`。`board_tests` 会检查：引脚存在、不重复、不占调试脚和晶振脚、需要唤醒的输入在 Port A/B、复位键和防撬在 EM4 唤醒脚、外部中断号符合 Series 2 分组规则、分压比不超 ADC 量程。
+硬件如果必须改某个信号的引脚：只改 `board.h`（同时改 [board-spec.md](../../../../hardware/archive/mainboard-efr32-433/board-spec.md) 的表），然后在仓库根目录跑 `cmake --build build && ctest --test-dir build`。`board_tests` 会检查：引脚存在、不重复、不占调试脚和晶振脚、需要唤醒的输入在 Port A/B、复位键和防撬在 EM4 唤醒脚、外部中断号符合 Series 2 分组规则、分压比不超 ADC 量程。
