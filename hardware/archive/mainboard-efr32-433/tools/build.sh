@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate and verify the KiCad project. Needs KiCad 8 (kicad-cli + pcbnew python).
 # Easiest on any machine with Docker:
-#   docker run --rm -v "$PWD/../..":/repo -w /repo/hardware/mainboard kicad/kicad:8.0 tools/build.sh
+#   docker run --rm -v "$PWD/../../..":/repo -w /repo/hardware/archive/mainboard-efr32-433 kicad/kicad:8.0 tools/build.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SYMDIR=${KICAD8_SYMBOL_DIR:-/usr/share/kicad/symbols}
