@@ -803,8 +803,13 @@ void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t 
         uint8_t mode = n->app->install_mode ? 0 : (n->link.phone_only ? SLP_BIND_PHONE_ONLY : 1);
         uint8_t input[20] = {'B','F','P',mode}, rsp[10] = {SLB_PH_FIELD_RSP,mode};
         memcpy(input + 4, d + 1, 16);
-        if (slp_app_mac(n->k_app, n->eui, input, sizeof(input), rsp + 2) == SLP_OK)
+        if (slp_app_mac(n->k_app, n->eui, input, sizeof(input), rsp + 2) == SLP_OK) {
             n->ops->phone_send(n->ctx, rsp, sizeof(rsp));
+            /* Several doors may have had their button pressed: the one the
+             * phone picked beeps and shows green, and the installer confirms
+             * that before anything is registered. */
+            hal_indicate(HAL_IND_OK);
+        }
         return;
     }
     if (n->phone == BLE_PH_CHALLENGED && len == SLB_PH_OPEN_LEN &&

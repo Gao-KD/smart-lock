@@ -12,7 +12,9 @@ package fleet
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,6 +46,9 @@ const (
 	StateAssigned   State = "assigned"
 	StateBinding    State = "binding"
 	StateBound      State = "bound"
+	// A main board taken out without the confirmed wipe (it was dead). It
+	// still holds its last credentials and must be wiped before reuse.
+	StateRetired State = "retired"
 )
 
 // Device is one registry entry. Secrets are never in it in clear.
@@ -78,6 +83,12 @@ type Device struct {
 	PrevBackup  string   `json:"prev_backup,omitempty"`
 	BindMsgs    []uint32 `json:"bind_msgs,omitempty"`
 	BindDone    []uint32 `json:"bind_done,omitempty"`
+
+	// Main board replacement. The label on an old housing keeps pointing at
+	// the old board; ReplacedBy leads from there to the one now in the door.
+	ReplacedBy   string    `json:"replaced_by,omitempty"`
+	RetiredAt    time.Time `json:"retired_at,omitzero"`
+	RetireReason string    `json:"retire_reason,omitempty"`
 
 	HeldFor     string    `json:"held_for,omitempty"`
 	HeldUntil   time.Time `json:"held_until,omitzero"`
@@ -217,6 +228,13 @@ func LoadOrCreateKEK(path string) ([]byte, error) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// DeriveKey derives a key for another store of this data directory.
+func (f *Fleet) DeriveKey(label string) []byte {
+	h := hmac.New(sha256.New, f.cfg.KEK)
+	h.Write([]byte("smart-lock/" + label))
+	return h.Sum(nil)
 }
 
 func (f *Fleet) aead() cipher.AEAD {

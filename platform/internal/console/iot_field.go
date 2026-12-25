@@ -13,6 +13,9 @@ import (
 	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
 )
 
+// Ceilings of a phone session and of one offline key. The school's backend
+// sends the real end (valid_to, session_s, key_s) and can only shorten them;
+// the role names are presets for it and mean nothing else here.
 // A role only places ceilings on a grant issued by a trusted school backend.
 // It never selects a room, bypasses double-lock or confers a master key.
 type accessLimit struct {
@@ -35,9 +38,9 @@ type fieldChallenge struct {
 
 // A fresh signed response from a board after a local button press is
 // required before issuing a maintenance package. BLE labels are hints.
-func (p *permission) challenge(w http.ResponseWriter, lock string, now time.Time) {
+func (a *iotAPI) challenge(w http.ResponseWriter, p *permission, lock string, now time.Time) {
 	e, _, err := fleet.ParseEUI(lock)
-	if err != nil || (lock != p.device.EUI && (p.action != "replace" || !slices.Contains(p.spares, lock))) {
+	if err != nil || (lock != p.device.EUI && !a.spareAllowed(p, lock)) {
 		http.Error(w, "board outside this work order", 403)
 		return
 	}
@@ -45,14 +48,35 @@ func (p *permission) challenge(w http.ResponseWriter, lock string, now time.Time
 		http.Error(w, "package already issued", 409)
 		return
 	}
-	p.field = fieldChallenge{target: e, until: now.Add(45 * time.Second)}
-	rand.Read(p.field.nonce[:])
-	writeJSON(w, 200, map[string]any{"lock": lock, "probe": "0b" + hex.EncodeToString(p.field.nonce[:])})
+	p.field = newChallenge(w, e, now)
+}
+
+func newChallenge(w http.ResponseWriter, e uint64, now time.Time) fieldChallenge {
+	c := fieldChallenge{target: e, until: now.Add(90 * time.Second)} // includes the look at the door
+	rand.Read(c.nonce[:])
+	writeJSON(w, 200, map[string]any{"lock": fmt.Sprintf("%016x", e), "probe": "0b" + hex.EncodeToString(c.nonce[:])})
+	return c
+}
+
+func (a *iotAPI) spareAllowed(p *permission, lock string) bool {
+	if p.action != "replace" || lock == p.device.EUI {
+		return false
+	}
+	if !p.anySpare {
+		return slices.Contains(p.spares, lock)
+	}
+	e, _, err := fleet.ParseEUI(lock)
+	d, _, ok := a.fl.Device(e)
+	return err == nil && ok && d.EUI == lock && d.Kind == fleet.KindLock && d.State == fleet.StateRegistered
 }
 
 func (p *permission) checkBoard(e uint64, key []byte, proof string, mode byte, now time.Time) bool {
 	c := p.field
 	p.field = fieldChallenge{} // one use, including malformed or wrong-mode answers
+	return c.proves(e, key, proof, mode, now)
+}
+
+func (c fieldChallenge) proves(e uint64, key []byte, proof string, mode byte, now time.Time) bool {
 	b, err := hex.DecodeString(proof)
 	if err != nil || len(b) != 10 || b[0] != 0x0c || b[1] != mode || c.target != e || !now.Before(c.until) {
 		return false
@@ -61,30 +85,52 @@ func (p *permission) checkBoard(e uint64, key []byte, proof string, mode byte, n
 	return subtle.ConstantTimeCompare(b[2:], slp.AppMAC(key, e, m)) == 1
 }
 
-func (a *iotAPI) prepareSpare(w http.ResponseWriter, p *permission, lock, proof string, now time.Time) {
+// prepareSpare verifies the new board. With a dead old board that is all the
+// proof there can be, so the room moves right away; it reports true then.
+func (a *iotAPI) prepareSpare(w http.ResponseWriter, p *permission, lock, proof string, now time.Time) bool {
 	e, _, err := fleet.ParseEUI(lock)
-	if err != nil || p.action != "replace" || !slices.Contains(p.spares, lock) || (p.spare != 0 && p.spare != e) {
+	if err == nil && p.dead != "" && p.action == "activate" && p.lock == e && p.spareProof == tokenHash(proof) {
+		writeJSON(w, 200, map[string]any{"prepared": lock, "next": p.info()}) // that answer got lost
+		return false
+	}
+	if err != nil || !a.spareAllowed(p, lock) || (p.spare != 0 && p.spare != e) {
 		http.Error(w, "spare outside this work order", 403)
-		return
+		return false
 	}
-	if p.spare == e && p.spareProof == tokenHash(proof) {
+	if p.spare != e || p.spareProof != tokenHash(proof) {
+		key, ok := a.fl.AppKey(e)
+		if !ok || !p.checkBoard(e, key, proof, 0, now) {
+			http.Error(w, "new board not verified", 409)
+			return false
+		}
+		if p.spare != e {
+			if err := a.fl.HoldSpare(p.lock, e, p.until); err != nil {
+				http.Error(w, "spare unavailable", 409)
+				return false
+			}
+		}
+		p.spare, p.spareProof = e, tokenHash(proof)
+	}
+	if p.dead == "" {
 		writeJSON(w, 200, map[string]string{"prepared": lock})
-		return
+		return false
 	}
-	key, ok := a.fl.AppKey(e)
-	if !ok || !p.checkBoard(e, key, proof, 0, now) {
-		http.Error(w, "new board not verified", 409)
-		return
+	d, err := a.fl.ReplaceDead(p.device, e, p.dead)
+	if err != nil {
+		http.Error(w, "registry not updated, inspect device", 409)
+		return false
 	}
-	if err := a.fl.HoldSpare(p.lock, e, p.until); err != nil {
-		http.Error(w, "spare unavailable", 409)
-		return
-	}
-	p.spare, p.spareProof = e, tokenHash(proof)
-	writeJSON(w, 200, map[string]string{"prepared": fmt.Sprintf("%016x", e)})
+	a.moved(p, d)
+	p.proven = now.Add(2 * time.Minute)
+	writeJSON(w, 200, map[string]any{"prepared": lock, "next": p.info()})
+	return true
 }
 
 func (a *iotAPI) checkPackage(p *permission, key []byte, proof string, now time.Time) bool {
+	if proof == "" && now.Before(p.proven) {
+		p.proven = time.Time{} // the same board proved itself a moment ago
+		return true
+	}
 	if p.action == "replace" && (p.spare == 0 || !a.fl.SpareHeld(p.lock, p.spare)) {
 		return false
 	}

@@ -32,6 +32,7 @@ import (
 	"github.com/Gao-KD/smart-lock/platform/internal/console"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
 	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
+	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
 
 func main() {
@@ -54,6 +55,7 @@ func main() {
 	installToken := flag.String("install-token", "", "token the installer page and /api/fleet need (X-Install-Token); empty = none")
 	offline := flag.Duration("offline-after", 95*time.Minute, "lock shown offline after this long without uplink (3 heartbeats + margin)")
 	iot := flag.Bool("iot", false, "on-premise IoT API only, without simulator or legacy endpoints")
+	keepDays := flag.Int("keep-days", 180, "-iot: days to keep events, audit entries and finished jobs (0 = forever)")
 	flag.Parse()
 	if *iot {
 		if *fleetDir == "" || *embedded != "" || *tenant == "" || strings.ContainsAny(*tenant, "/+#") {
@@ -121,6 +123,11 @@ func main() {
 	con.LoadFleet()
 	var handler http.Handler
 	if *iot {
+		st, err := store.Open(filepath.Join(*fleetDir, "iot.db"), fl.DeriveKey("iot store"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		con.Store, con.KeepEvents = st, time.Duration(*keepDays)*24*time.Hour
 		h, err := con.IoTHandler(os.Getenv("SL_IOT_TOKEN"), os.Getenv("SL_OPS_TOKEN"))
 		if err != nil {
 			log.Fatal(err)
@@ -129,7 +136,6 @@ func main() {
 	} else {
 		handler = con.Handler()
 	}
-	go con.RunBackground(context.Background()) // pulls missing lock records (READ_LOG)
 
 	if *locksim != "" {
 		sc, err := console.NewSimCtl(*locksim, con.OnFirmwareLog)
@@ -141,12 +147,21 @@ func main() {
 	}
 
 	if *brokerURL != "" {
+		uplink := func(_ mqtt.Client, m mqtt.Message) {
+			gw, kind, ok := splitTopic(m.Topic())
+			if ok && (!*iot || con.AcceptGateway(gw, kind, m.Payload())) {
+				con.HandleUplink(gw, kind, m.Payload())
+			}
+		}
 		opts := mqtt.NewClientOptions().AddBroker(*brokerURL).SetClientID("platform-" + *tenant).
 			SetAutoReconnect(true).SetConnectRetry(true).SetConnectRetryInterval(time.Second).SetOrderMatters(false)
 		// BLE edition: each gateway's lock list + wrapped keys, retained on
 		// down/gw so a gateway gets it whenever it (re)connects.
 		if *iot {
 			opts.SetUsername(os.Getenv("SL_MQTT_USER")).SetPassword(os.Getenv("SL_MQTT_PASSWORD"))
+			// The broker keeps what gateways report while the platform is
+			// down, and may deliver it before the subscription is renewed.
+			opts.SetCleanSession(false).SetDefaultPublishHandler(uplink)
 		}
 		gwCfgs := console.BLEGatewayConfigs(layout, uint64(time.Now().Unix()))
 		opts.SetOnConnectHandler(func(c mqtt.Client) {
@@ -158,15 +173,11 @@ func main() {
 			gwPub.publish(console.FleetGatewayConfigs(fl, nil))
 			// Production: shared subscription ($share/platform/...) over several
 			// instances, see gateway/internal/topics.PlatformSubscription.
-			c.Subscribe("sl/v1/"+*tenant+"/+/up/#", 1, func(_ mqtt.Client, m mqtt.Message) {
-				gw, kind, ok := splitTopic(m.Topic())
-				if ok && (!*iot || con.AcceptGateway(gw, kind, m.Payload())) {
-					con.HandleUplink(gw, kind, m.Payload())
-				}
-			})
+			c.Subscribe("sl/v1/"+*tenant+"/+/up/#", 1, uplink)
 		})
 		client := mqtt.NewClient(opts)
 		pub.client = client
+		con.BrokerUp = client.IsConnectionOpen
 		con.PublishRaw = func(topic string, b []byte) { client.Publish(topic, 1, false, b) }
 		gwPub.setClient(client)
 		client.Connect()
@@ -174,6 +185,7 @@ func main() {
 		log.Fatal("empty broker URL only supported with -iot")
 	}
 
+	go con.RunBackground(context.Background()) // pulls missing lock records (READ_LOG), sends queued credentials
 	con.AddEvent(0, "system", "平台启动")
 	log.Printf("HTTP listener %s  (building %d: %d floors x %d rooms, %d gateways)",
 		*httpAddr, *building, *floors, *rooms, layout.Gateways())

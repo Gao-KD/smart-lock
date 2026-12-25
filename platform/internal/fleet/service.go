@@ -49,7 +49,7 @@ func (f *Fleet) InstallPhone(lock uint64, building string, floor int, room strin
 		}
 	}
 	old := *d
-	d.HeldFor, d.HeldUntil = "", time.Time{}
+	d.HeldFor, d.HeldUntil, d.ReplacedBy = "", time.Time{}, ""
 	d.Building, d.Floor, d.Room = building, floor, room
 	d.State, d.InstalledAt, d.PhoneOnly = StateInstalled, f.cfg.Now().UTC(), true
 	if err := f.save(); err != nil {
@@ -65,11 +65,25 @@ func (f *Fleet) InstallPhone(lock uint64, building string, floor int, room strin
 // authorised for. On removal the device leaves all gateway lists. Replacing
 // a lock transfers the room, never the old keys or member permissions.
 func (f *Fleet) FinishService(expected Device, action string, spare uint64) (Device, error) {
+	return f.finishService(expected, action, spare, "")
+}
+
+// ReplaceDead moves an installation to a spare board although the old one
+// cannot confirm its wipe any more. The old board leaves every gateway list
+// and stays retired: nothing may be installed on it until it was wiped.
+func (f *Fleet) ReplaceDead(expected Device, spare uint64, reason string) (Device, error) {
+	if reason == "" {
+		return Device{}, errors.New("reason required")
+	}
+	return f.finishService(expected, "replace", spare, reason)
+}
+
+func (f *Fleet) finishService(expected Device, action string, spare uint64, dead string) (Device, error) {
 	f.mu.Lock()
 	var changed []string
 	defer func() { f.mu.Unlock(); f.notify(changed) }()
 	d := f.devs[expected.eui()]
-	if d == nil || d.Kind != KindLock || d.Building == "" || d.Building != expected.Building || d.Room != expected.Room ||
+	if d == nil || d.Kind != KindLock || (d.Building == "" && d.State != StateRetired) || d.Building != expected.Building || d.Room != expected.Room ||
 		d.State != expected.State || d.PhoneOnly != expected.PhoneOnly || d.AwaitingTech != expected.AwaitingTech || d.Primary != expected.Primary || d.Backup != expected.Backup ||
 		!d.BoundAt.Equal(expected.BoundAt) || !d.InstalledAt.Equal(expected.InstalledAt) {
 		return Device{}, errors.New("installation changed")
@@ -88,7 +102,7 @@ func (f *Fleet) FinishService(expected Device, action string, spare uint64) (Dev
 		}
 		d.State, d.BoundAt = StateBound, f.cfg.Now().UTC()
 	case "replace", "unbind":
-		if d.State != StateBound {
+		if d.State != StateBound && dead == "" && !(action == "unbind" && d.State == StateRetired) {
 			return Device{}, errors.New("not bound")
 		}
 		if action == "replace" {
@@ -100,7 +114,7 @@ func (f *Fleet) FinishService(expected Device, action string, spare uint64) (Dev
 				return Device{}, errors.New("spare held for another lock")
 			}
 			original = *out
-			out.HeldFor, out.HeldUntil = "", time.Time{}
+			out.HeldFor, out.HeldUntil, out.ReplacedBy = "", time.Time{}, ""
 			out.Building, out.Floor, out.Room, out.InstalledAt = d.Building, d.Floor, d.Room, f.cfg.Now().UTC()
 			out.Primary, out.Backup, out.Pinned, out.PhoneOnly = d.Primary, d.Backup, d.Pinned, d.PhoneOnly
 			out.State = StateInstalled
@@ -109,7 +123,17 @@ func (f *Fleet) FinishService(expected Device, action string, spare uint64) (Dev
 			}
 		}
 		d.Building, d.Floor, d.Room, d.Primary, d.Backup = "", 0, "", "", ""
-		d.Pinned, d.PhoneOnly, d.State = false, false, StateRegistered
+		d.ReplacedBy, d.RetiredAt, d.RetireReason = "", time.Time{}, ""
+		if out != d {
+			d.ReplacedBy = out.EUI
+		}
+		if dead != "" {
+			// PhoneOnly stays: it says how to talk to the board for the wipe.
+			d.Pinned, d.State, d.RetiredAt, d.RetireReason = false, StateRetired, f.cfg.Now().UTC(), dead
+		} else {
+			d.Pinned, d.PhoneOnly, d.State = false, false, StateRegistered
+		}
+		d.AwaitingTech = false
 		d.InstalledAt, d.BoundAt = time.Time{}, time.Time{}
 		d.BindMsgs, d.BindDone = nil, nil
 		d.PrevPrimary, d.PrevBackup = "", ""
@@ -139,7 +163,7 @@ func (f *Fleet) HoldSpare(old, spare uint64, until time.Time) error {
 	defer f.mu.Unlock()
 	src, d := f.devs[old], f.devs[spare]
 	now := f.cfg.Now()
-	if src == nil || src.Kind != KindLock || src.State != StateBound || d == nil || d.Kind != KindLock ||
+	if src == nil || src.Kind != KindLock || src.Building == "" || d == nil || d.Kind != KindLock ||
 		d.State != StateRegistered || !until.After(now) {
 		return errors.New("not available for replacement")
 	}

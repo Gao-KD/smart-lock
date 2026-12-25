@@ -214,6 +214,7 @@ func New(cfg Config, reg Registry, seal Sealer, pub Publisher) *Service {
 	// Start ids from the clock so a restarted platform never reuses one
 	// (the lock de-duplicates by message id).
 	s.msgID.Store(uint32(time.Now().Unix()-1_700_000_000) << 4)
+	s.jobID.Store(uint64(time.Now().Unix()) << 8) // nor a job number
 	return s
 }
 
@@ -230,6 +231,8 @@ type Request struct {
 	Cmd      uint8
 	TLV      []byte
 	Priority Priority
+	MsgID    uint32        // 0: allocate one
+	TTL      time.Duration // 0: by priority
 }
 
 // Unlock sends a remote unlock and returns its message id.
@@ -258,11 +261,17 @@ func (s *Service) Submit(ctx context.Context, reqs []Request) ([]uint32, error) 
 		if err != nil {
 			return nil, fmt.Errorf("%w: %016x", ErrUnknownLock, r.LockEUI)
 		}
-		id, err := s.nextID()
-		if err != nil {
-			return nil, err
+		id := r.MsgID
+		if id == 0 {
+			if id, err = s.nextID(); err != nil {
+				return nil, err
+			}
 		}
-		exp := now.Add(s.ttl(r.Priority))
+		ttl := r.TTL
+		if ttl <= 0 {
+			ttl = s.ttl(r.Priority)
+		}
+		exp := now.Add(ttl)
 		payload, err := s.seal.Seal(ctx, r.LockEUI, r.Cmd, id, exp, r.TLV)
 		if err != nil {
 			return nil, err
@@ -416,6 +425,23 @@ func (s *Service) Job(id uint64) (JobProgress, bool) {
 		p.MaxMs = lat[len(lat)-1]
 	}
 	return p, true
+}
+
+// JobRecords returns copies of a job's command records.
+func (s *Service) JobRecords(id uint64) []Record {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j := s.jobs[id]
+	if j == nil {
+		return nil
+	}
+	out := make([]Record, 0, len(j.MsgIDs))
+	for _, mid := range j.MsgIDs {
+		if r := s.recs[mid]; r != nil {
+			out = append(out, *r)
+		}
+	}
+	return out
 }
 
 // SetExpected records how many locks should answer a group command.

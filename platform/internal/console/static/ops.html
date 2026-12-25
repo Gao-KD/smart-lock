@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>门锁物联平台</title>
+<style>
+:root{--bg:#f3f6f5;--card:#fff;--ink:#14302b;--soft:#566b66;--line:#dbe4e1;--main:#096c59;--bad:#a93422;--warn:#8a5a00;--good:#1c6b3c}
+@media (prefers-color-scheme:dark){:root{--bg:#101917;--card:#182422;--ink:#e4eeeb;--soft:#9fb3ae;--line:#2d3d39;--main:#3fa58f;--bad:#f0917f;--warn:#e3b45a;--good:#77c796}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header b{font-size:17px}
+nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+nav button{background:none;border:0;color:var(--soft);padding:7px 12px;border-radius:8px}
+nav button.on{background:var(--main);color:#fff}
+main{max-width:1240px;margin:0 auto;padding:22px 20px 80px}
+h2{font-size:20px;margin:0 0 14px}h3{font-size:16px;margin:24px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;text-align:left;color:var(--ink)}
+.tile strong{display:block;font-size:28px;line-height:1.25;font-weight:650}
+.tile span{color:var(--soft)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;color:var(--soft);font-weight:500}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.wrap{white-space:normal;min-width:180px;overflow-wrap:anywhere}
+tr.link{cursor:pointer}tr.link:hover{background:var(--bg)}
+code{font-size:13px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 14px}
+button.main{background:var(--main);border-color:var(--main);color:#fff}
+button.danger{border-color:var(--bad);color:var(--bad)}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--main);outline-offset:2px}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:100%}
+textarea{width:100%;min-height:150px;font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0}
+label{display:inline-flex;flex-direction:column;gap:3px;color:var(--soft);font-size:13px}
+label>*{color:var(--ink);font-size:15px}
+label.check{flex-direction:row;align-items:center;gap:8px}
+.soft{color:var(--soft)}.bad{color:var(--bad)}.warn{color:var(--warn)}.good{color:var(--good)}
+.note{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:10px;max-width:min(90vw,640px);z-index:9}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:min(940px,95vw);max-height:92vh;padding:22px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog.small{width:min(460px,94vw)}
+.end{justify-content:flex-end}
+.token{font-family:ui-monospace,monospace;overflow-wrap:anywhere;background:var(--bg);padding:12px;border-radius:8px;user-select:all}
+</style>
+</head>
+<body>
+<header><b>门锁物联平台</b><nav id="nav"></nav><span id="who" class="soft"></span></header>
+<main id="page"></main>
+<dialog id="dlg"></dialog>
+<dialog id="ask" class="small"></dialog>
+<script>
+"use strict";
+// Every text from the server goes through h(), which never parses HTML.
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else if (k === "value" || k === "checked" || k === "disabled") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(3)) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  return e;
+}
+const fill = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter(k => k != null && k !== false));
+let key = sessionStorage.getItem("iot.key") || "", me = null, tab = "", timer = 0, turn = 0;
+
+const ERR = {401: "密钥无效、已停用，或没有这项权限", 404: "没有找到", 429: "请求太多，请稍后重试", 503: "暂时发不出去，请检查消息服务后重试"};
+async function api(method, path, body, headers = {}) {
+  const raw = body instanceof Blob || body instanceof ArrayBuffer;
+  let r;
+  try {
+    r = await fetch(path, {method, headers: {Authorization: "Bearer " + key, ...(body && !raw ? {"Content-Type": "application/json"} : {}), ...headers},
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body)});
+  } catch { throw new Error("连不上平台，请检查网络"); }
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* plain text error */ }
+  if (r.ok) return data;
+  const e = new Error((ERR[r.status] || "操作没有执行") + (data?.error || !data && text ? "：" + (data?.error || text.trim()) : ""));
+  e.status = r.status; e.data = data;
+  throw e;
+}
+const get = p => api("GET", p), post = (p, b, hd) => api("POST", p, b, hd);
+function say(t) {
+  document.querySelector(".note")?.remove();
+  const n = h("div", {class: "note", role: "status"}, t);
+  ($("ask").open ? $("ask") : $("dlg").open ? $("dlg") : document.body).append(n);
+  setTimeout(() => n.remove(), 6000);
+}
+// Wraps a click: one at a time, errors shown.
+const act = fn => async ev => {
+  const b = ev.currentTarget; b.disabled = true;
+  try { await fn(ev); } catch (e) { say(e.message); } finally { b.disabled = false; }
+};
+const btn = (text, fn, cls) => h("button", {class: cls, onclick: act(fn)}, text);
+const field = (text, el) => h("label", {}, text, el);
+const when = t => !t || t.startsWith("0001") ? "—" : new Date(t).toLocaleString("zh-CN", {hour12: false});
+const nap = ms => new Promise(r => setTimeout(r, ms));
+function table(heads, rows, empty = "没有记录") {
+  if (!rows.length) return h("p", {class: "soft"}, empty);
+  return h("div", {class: "scroll"}, h("table", {}, h("thead", {}, h("tr", {}, heads.map(x => h("th", {}, x)))), h("tbody", {}, rows)));
+}
+const tr = (cells, onclick) => h("tr", onclick ? {class: "link", tabindex: 0, onclick, onkeydown: e => e.key === "Enter" && onclick()} : {},
+  cells.map(c => c?.tagName === "TD" ? c : h("td", {}, c)));
+// Asks for a typed word before something that opens or wipes doors.
+function confirmBox(title, text, word) {
+  return new Promise(done => {
+    const d = $("ask"), typed = h("input", {"aria-label": "确认文字"});
+    const close = v => { d.close(); done(v); };
+    fill(d, h("h2", {}, title), h("p", {}, text), word ? field("请输入 " + word + " 确认", typed) : null,
+      h("div", {class: "row end"}, h("button", {onclick: () => close(false)}, "取消"),
+        h("button", {class: "danger", onclick: () => { if (word && typed.value.trim() !== word) return say("输入的文字不一致"); close(true); }}, "确认")));
+    d.oncancel = () => done(false);
+    d.showModal();
+  });
+}
+
+const STATE = {registered: "库存", installed: "等待网关", assigned: "等待绑定", binding: "正在绑定", bound: "使用中", retired: "已停用"};
+const KIND = {card: "门卡", password: "密码", fingerprint: "指纹", face: "人脸", phone: "手机", offline_password: "离线密码", remote: "远程"};
+const ACTION = {grant: "授权", revoke: "删除", revoke_user: "删除用户"};
+const OP = {pending: "等待下发", sent: "已下发，等门锁确认", ok: "门锁已确认", rejected: "门锁拒绝", superseded: "已被新的变更代替", expired: "授权已过期", canceled: "已取消"};
+const TYPE = {access: "开门", alarm: "告警", door: "门状态", battery: "电量", unlock_request: "请求开门", access_change: "授权变更", lock_link: "门锁连接", gateway: "网关", device: "设备", building: "整栋控制"};
+const RESULT = {OK: "成功", DENIED: "拒绝", EXPIRED: "已过期", SCHEDULE: "不在时段", DOUBLE_LOCKED: "室内反锁", LOCKED_OUT: "输错太多次", FROZEN: "已冻结", open: "打开", closed: "关闭",
+  online: "上线", offline: "离线", normal: "正常", low: "电量低", critical: "电量很低", wrong_attempts: "多次验证失败", tamper: "被撬", duress: "胁迫开门", door_left_open: "门未关好",
+  mechanical_key: "机械钥匙开门", hardware_fault: "硬件故障", radio_attack: "无线攻击", reset_attempt: "尝试复位", installed: "已安装", "emergency-open": "紧急全开", lockdown: "整栋封锁", release: "解除", bound: "已绑定", removed: "已拆除", board_replaced: "已更换主板", panel_replaced: "已更换前面板"};
+const ROLE = {partner: "业务平台", operator: "运维管理员", technician: "维修人员", installer: "安装人员"};
+const online = l => l.phone_only ? h("span", {class: "soft"}, "仅手机") : l.state !== "bound" ? h("span", {class: "warn"}, "◌ " + STATE[l.state]) :
+  l.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线");
+const battery = l => !l.battery_mv ? "—" : h("span", {class: l.battery_low ? "bad" : ""}, (l.battery_low ? "⚠ " : "") + (l.battery_mv / 1000).toFixed(2) + " V");
+const place = x => [x.building, x.room].filter(Boolean).join(" ") || "—";
+function eventRow(e) {
+  const d = e.detail || {}, more = [];
+  if (e.type === "access_change") more.push(ACTION[d.action], KIND[e.kind], d.credential, d.lock_result && "门锁返回 " + d.lock_result);
+  else if (e.kind) more.push(KIND[e.kind] || e.kind);
+  if (d.gateway) more.push(d.gateway);
+  if (d.battery_mv) more.push((d.battery_mv / 1000).toFixed(2) + " V");
+  if (d.double_locked) more.push("室内反锁");
+  if (d.old_lock) more.push("旧主板 " + d.old_lock);
+  if (d.reason) more.push(d.reason);
+  if (d.late) more.push("补传");
+  const res = e.type === "access_change" ? OP[e.result] || e.result : RESULT[e.result] || e.result || "";
+  return tr([when(e.occurred_at || e.at), place(e), TYPE[e.type] || e.type, h("span", {class: e.type === "alarm" ? "bad" : ""}, (e.type === "alarm" ? "⚠ " : "") + res),
+    e.user_id || "—", h("td", {class: "wrap"}, more.filter(Boolean).join("，"))]);
+}
+const eventTable = es => table(["时间", "位置", "类型", "结果", "用户号", "说明"], es.map(eventRow));
+
+const PAGES = {
+  overview: ["概览", async page => {
+    const [locks, gws, alarms] = await Promise.all([get("/iot/v1/locks"), get("/iot/v1/gateways"), get("/iot/v1/events?latest=1&type=alarm&limit=10")]);
+    const inUse = locks.filter(l => l.state === "bound"), off = inUse.filter(l => !l.phone_only && !l.online), low = locks.filter(l => l.battery_low),
+      wait = locks.filter(l => l.state !== "bound"), todo = locks.reduce((n, l) => n + l.pending_changes, 0);
+    const placed = gws.filter(g => g.state === "installed"), gwOff = placed.filter(g => !g.online);
+    const tile = (n, text, bad, go) => h("button", {class: "tile", onclick: go}, h("strong", {class: bad && n ? "bad" : ""}, n), h("span", {}, text));
+    page(h("div", {class: "tiles"},
+      tile(locks.length, "已安装门锁", false, () => open("locks")), tile(off.length, "离线门锁", true, () => open("locks", "offline")),
+      tile(low.length, "电量低", true, () => open("locks", "low")), tile(wait.length, "等待绑定", false, () => open("locks", "waiting")),
+      tile(todo, "未下发的授权变更", false, () => open("locks", "pending")), tile(gwOff.length + " / " + placed.length, "离线网关", gwOff.length > 0, () => open("gateways"))),
+    gwOff.length ? h("div", {class: "card"}, h("h2", {}, "离线网关"), table(["网关", "位置", "负责门锁", "最近在线"], gwOff.map(g => tr([g.id, `${g.building} ${g.floor} 层`, g.locks, when(g.last_seen)])))) : null,
+    h("div", {class: "card"}, h("h2", {}, "最近告警"), eventTable(alarms.events)));
+    return 10000;
+  }],
+
+  locks: ["门锁", async (page, arg) => {
+    const all = await get("/iot/v1/locks");
+    const query = h("input", {placeholder: "楼栋、房间或主板编号"}), only = h("select", {},
+      [["", "全部"], ["offline", "离线"], ["low", "电量低"], ["waiting", "等待绑定"], ["pending", "有未下发的变更"]].map(([v, t]) => h("option", {value: v}, t)));
+    only.value = arg || "";
+    const out = h("div");
+    let show = 100;
+    const draw = () => {
+      const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const ls = all.filter(l => words.every(w => `${l.building} ${l.room} ${l.lock}`.toLowerCase().includes(w)) &&
+        ({"": true, offline: l.state === "bound" && !l.phone_only && !l.online, low: l.battery_low, waiting: l.state !== "bound", pending: l.pending_changes > 0})[only.value]);
+      fill(out, h("p", {class: "soft"}, `共 ${ls.length} 把`), table(["位置", "状态", "电池", "待下发", "网关", "最近通信"], ls.slice(0, show).map(l =>
+        tr([place(l), online(l), battery(l), l.pending_changes || "—", l.gateway || "—", when(l.last_seen)], () => lockDialog(l.lock).catch(e => say(e.message))))),
+      ls.length > show ? h("button", {onclick: () => { show += 200; draw(); }}, "显示更多") : "");
+    };
+    query.oninput = only.onchange = () => { show = 100; draw(); };
+    draw();
+    page(h("div", {class: "card"}, h("h2", {}, "门锁"), h("div", {class: "row"}, query, only, btn("刷新", () => open("locks", only.value))), out));
+  }],
+
+  gateways: ["网关", async page => {
+    const gws = await get("/iot/v1/gateways");
+    const f = {code: h("input", {placeholder: "网关编号"}), building: h("input", {placeholder: "例如 3号楼"}), floor: h("input", {type: "number", value: 1}), position: h("input", {type: "number", value: 1}), note: h("input", {placeholder: "例如 东侧走廊"})};
+    page(h("div", {class: "card"}, h("h2", {}, "网关"), table(["网关", "位置", "状态", "负责门锁", "已连接", "最近在线", "说明"], gws.map(g => tr([g.id,
+      g.building ? `${g.building} ${g.floor} 层 ${g.position} 号位` : "未安装", g.state !== "installed" ? "库存" : g.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线"),
+      g.locks, g.online_locks, when(g.last_seen), g.note || ""])))),
+    ops() && h("div", {class: "card"}, h("h2", {}, "登记网关位置"), h("p", {class: "soft"}, "登记后，附近还没有绑定的门锁会按信号强弱自动选择主网关和备网关。"),
+      h("div", {class: "row"}, field("编号", f.code), field("楼栋", f.building), field("楼层", f.floor), field("位置序号", f.position), field("说明", f.note),
+        btn("登记", async () => {
+          await post("/api/fleet/install", {code: f.code.value.trim(), building: f.building.value.trim(), floor: +f.floor.value, position: +f.position.value, note: f.note.value.trim()});
+          say("已登记"); open("gateways");
+        }, "main"))));
+  }],
+
+  access: ["授权下发", async (page, arg) => {
+    const jobs = await get("/iot/v1/jobs");
+    const text = h("textarea", {placeholder: HEAD + "\n3号楼,201,grant,1001,card,04a1b2c3,2027-07-01T00:00:00+08:00\n3号楼,201,revoke_user,998,,,", spellcheck: "false"});
+    const file = h("input", {type: "file", accept: ".csv,text/csv", onchange: async () => { if (file.files[0]) text.value = (await file.files[0].text()).replace(/^\ufeff/, ""); }});
+    const result = h("div");
+    // The same list keeps its number, so a second click after a lost answer
+    // never sends anything twice.
+    let last = "", number = "";
+    page(h("div", {class: "card"}, h("h2", {}, "批量授权"),
+      h("p", {class: "soft"}, "这里供联调和应急使用，日常名单由宿管平台或第三方通过接口提交。每行一条，表头固定，时间要带时区。只要有一行不对，整份都不会提交。"),
+      h("p", {}, h("code", {}, HEAD)), h("div", {class: "row"}, file), text,
+      h("div", {class: "row"}, btn("检查并提交", async () => {
+        fill(result);
+        const items = parseCSV(text.value);
+        if (!(await confirmBox("提交授权变更", `共 ${items.length} 条，提交后立即开始下发到门锁。`))) return;
+        if (last !== text.value) { last = text.value; number = "web-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join(""); }
+        try {
+          const j = await post("/iot/v1/access", {items}, {"Idempotency-Key": number});
+          text.value = ""; jobDialog(j.job_id);
+        } catch (e) {
+          if (!e.data?.items) throw e;
+          fill(result, h("p", {class: "bad"}, `没有提交，${e.data.invalid} 条有误`), table(["第几条", "原因"], e.data.items.map(x => tr([x.index + 1, x.error === "no lock installed there" ? "这个房间没有登记门锁" : /phone-only/.test(x.error) ? "仅手机门锁不能下发卡、密码和模板" : "字段不完整或时间已过：" + x.error]))));
+        }
+      }, "main")), result),
+    h("div", {class: "card"}, h("h2", {}, "最近批次"), table(["批次", "提交人", "时间", "进度"], (jobs || []).map(j => tr([j.job_id, j.name || j.actor, when(j.created_at), progress(j)], () => jobDialog(j.job_id))))));
+    if (arg) jobDialog(arg);
+  }],
+
+  events: ["记录", async page => {
+    const type = h("select", {}, h("option", {value: ""}, "全部类型"), Object.entries(TYPE).map(([v, t]) => h("option", {value: v}, t)));
+    const out = h("div"), more = btn("更早的记录", () => load(true));
+    let rows = [], before = 0;
+    const load = async add => {
+      const p = await get(`/iot/v1/events?latest=1&limit=100&type=${type.value}` + (add ? "&before=" + before : ""));
+      rows = add ? rows.concat(p.events) : p.events;
+      before = p.next; more.hidden = !p.more;
+      fill(out, eventTable(rows));
+    };
+    type.onchange = () => load().catch(e => say(e.message));
+    page(h("div", {class: "card"}, h("h2", {}, "开门、告警与设备记录"), h("div", {class: "row"}, type, btn("刷新", () => load())), out, more));
+    await load();
+  }],
+
+  building: ["楼栋控制", async page => {
+    const locks = await get("/iot/v1/locks");
+    const names = [...new Set(locks.map(l => l.building))].sort((a, b) => a.localeCompare(b, "zh-CN", {numeric: true}));
+    const sel = h("select", {}, names.map(n => h("option", {value: n}, n))), out = h("div");
+    const run = (action, title, text) => btn(title, async () => {
+      const b = sel.value;
+      if (!b || !(await confirmBox(title, `${b}：${text}`, b))) return;
+      const op = await post(`/iot/v1/buildings/${encodeURIComponent(b)}/${action}`);
+      for (let i = 0; i < 20 && out.isConnected; i++) {
+        const s = await get("/iot/v1/operations/" + op.operation_id);
+        fill(out, h("h3", {}, `${title}：${s.confirmed} / ${s.total} 把已确认`),
+          op.no_gateway.length ? h("p", {class: "bad"}, "没有网关、要派人处理的房间：" + op.no_gateway.join("、")) : "",
+          s.unconfirmed.length ? table(["还没确认的房间", "状态"], s.unconfirmed.map(x => tr([x.room, [x.status, x.result, x.reason].filter(Boolean).join(" ")]))) : h("p", {class: "good"}, "✓ 联网门锁全部确认"));
+        if (!s.unconfirmed.length) break;
+        await nap(2000);
+      }
+    }, "danger");
+    page(h("div", {class: "card"}, h("h2", {}, "整栋控制"), h("p", {class: "soft"}, "平台逐把门锁下发并列出没有确认的房间。离线门锁收不到指令，要派人到场。"),
+      h("div", {class: "row"}, field("楼栋", sel), run("emergency-open", "紧急全开", "所有联网门锁会打开并保持常开，直到解除。"), run("lockdown", "整栋封锁", "普通用户将不能从外面开门，直到解除。"), run("release", "解除", "恢复正常开门。")), out));
+  }],
+
+  stock: ["库存与固件", async page => {
+    const [list, images] = await Promise.all([get("/api/fleet"), get("/api/ota/images")]);
+    const free = list.filter(d => d.kind === "lock" && d.state === "registered"), dead = list.filter(d => d.state === "retired");
+    const file = h("input", {type: "file"}), fw = h("input", {type: "file"}), ver = h("input", {placeholder: "1.3.0+0"});
+    const remove = d => btn("移除", async () => { if (await confirmBox("移除设备", "只从平台移除这块主板的登记，之后要重新导入才能使用。", d.eui.slice(-8))) { await api("DELETE", "/api/fleet/devices/" + d.eui); open("stock"); } });
+    page(h("div", {class: "card"}, h("h2", {}, "导入出厂清单"), h("p", {class: "soft"}, "工厂提供的加密文件。备用主板也要先导入，安装和更换时才认得出来。"),
+      h("div", {class: "row"}, file, btn("导入", async () => {
+        if (!file.files[0]) throw new Error("请先选择文件");
+        const r = await post("/api/fleet/import", file.files[0]);
+        await confirmBox("导入结果", `新增 ${r.added}，已存在 ${r.skipped}，错误 ${(r.errors || []).length}。${(r.errors || []).slice(0, 5).join("；")}`);
+        open("stock");
+      }, "main"))),
+    h("div", {class: "card"}, h("h2", {}, `可用主板（${free.length}）`), table(["编号", "型号", "批次", "导入时间", ""], free.slice(0, 200).map(d => tr([h("code", {}, d.eui), d.model || "—", d.batch || "—", when(d.imported_at), remove(d)])), "没有可用主板")),
+    h("div", {class: "card"}, h("h2", {}, `停用主板（${dead.length}）`), h("p", {class: "soft"}, "坏主板里可能还有旧数据，修好后要先用维修流程清除才能再用。报废后请物理销毁存储芯片。"),
+      table(["编号", "停用时间", "原因", "现在的主板"], dead.map(d => tr([h("code", {}, d.eui), when(d.retired_at), h("td", {class: "wrap"}, d.retire_reason || ""), h("code", {}, d.replaced_by || "—")])), "没有停用主板")),
+    h("div", {class: "card"}, h("h2", {}, "门锁固件"), table(["版本", "大小", "上传时间"], (images || []).map(i => tr([i.version, Math.round(i.size / 1024) + " KB", when(i.uploaded)])), "还没有上传固件"),
+      h("div", {class: "row"}, field("版本", ver), fw, btn("上传", async () => { if (!fw.files[0]) throw new Error("请先选择文件"); await post("/api/ota/images?version=" + encodeURIComponent(ver.value.trim()), fw.files[0]); open("stock"); })),
+      h("p", {class: "soft"}, "上传后在门锁详情里逐把升级。平台重启后需要重新上传。")));
+  }],
+
+  keys: ["密钥与审计", async page => {
+    const [keys, audit] = await Promise.all([get("/iot/v1/keys"), get("/iot/v1/audit?limit=100")]);
+    const name = h("input", {placeholder: "例如 维修二组"}), until = h("input", {type: "date"}), role = h("select", {}, Object.entries(ROLE).reverse().map(([v, t]) => h("option", {value: v}, t)));
+    page(h("div", {class: "card"}, h("h2", {}, "访问密钥"), h("p", {class: "soft"}, "每个系统、每位安装和维修人员各发一把。丢手机或离岗时在这里停用，立即失效。"),
+      table(["名称", "用途", "创建", "到期", ""], (keys || []).map(k => tr([k.name, ROLE[k.role] || k.role, when(k.created_at), when(k.expires_at),
+        btn("停用", async () => { if (await confirmBox("停用密钥", `${k.name} 将立即不能使用。`)) { await api("DELETE", "/iot/v1/keys/" + k.id); open("keys"); } }, "danger")])), "还没有发放密钥"),
+      h("div", {class: "row"}, field("名称", name), field("用途", role), field("到期日（可不填）", until), btn("发放", async () => {
+        const b = {name: name.value.trim(), role: role.value};
+        if (until.value) b.expires_at = new Date(until.value + "T23:59:59").toISOString();
+        const k = await post("/iot/v1/keys", b), d = $("dlg");
+        fill(d, h("h2", {}, "新密钥：" + k.name), h("p", {}, "只显示这一次，请现在复制交给使用人。安装和维修人员在小程序的“我是安装维修人员”里输入。"), h("div", {class: "token"}, k.token),
+          h("div", {class: "row end"}, btn("复制", async () => { await navigator.clipboard.writeText(k.token); say("已复制"); }), h("button", {class: "main", onclick: () => { fill(d, ); d.close(); open("keys"); }}, "已保存")));
+        d.showModal();
+      }, "main"))),
+    h("div", {class: "card"}, h("h2", {}, "操作审计"), table(["时间", "谁", "操作", "结果", "说明"], (audit || []).map(a => tr([when(a.at), a.actor, h("code", {}, a.method + " " + a.path), a.status, h("td", {class: "wrap"}, a.note || "")])))));
+  }],
+};
+const HEAD = "building,room,action,user_id,kind,value,valid_to";
+const OPS_ONLY = ["stock", "keys"];
+const ops = () => me?.role === "operator";
+
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines[0].trim() !== HEAD) throw new Error("第一行要写成 " + HEAD);
+  if (lines.length < 2) throw new Error("名单是空的");
+  if (lines.length > 5001) throw new Error("一次最多 5000 条");
+  return lines.slice(1).map((line, i) => {
+    const c = line.split(",").map(x => x.trim()), bad = m => { throw new Error(`第 ${i + 2} 行：${m}`); };
+    if (c.length !== 7) bad("应有 7 列");
+    const [building, room, action, user, kind, value, until] = c;
+    const it = {building, room, action};
+    if (!/^\d{0,10}$/.test(user)) bad("用户号要是数字");
+    if (user) it.user_id = +user;
+    if (kind) it.kind = kind;
+    if (kind === "card") it.uid = value;
+    else if (kind === "password") it.pin = value;
+    else if (kind) { if (!/^\d+$/.test(value)) bad("指纹和人脸填模板编号"); it.index = +value; }
+    if (until) { if (!/(Z|[+-]\d\d:\d\d)$/.test(until) || isNaN(Date.parse(until))) bad("时间要带时区，例如 2027-07-01T00:00:00+08:00"); it.valid_to = until; }
+    return it;
+  });
+}
+const progress = j => {
+  const ok = j.counts?.ok || 0, bad = j.done && !j.ok;
+  return h("span", {class: j.ok ? "good" : bad ? "bad" : ""}, `${j.ok ? "✓ " : bad ? "⚠ " : ""}${ok} / ${j.total} 已确认` + Object.entries(j.counts || {}).filter(([k, n]) => k !== "ok" && n).map(([k, n]) => `，${OP[k] || k} ${n}`).join(""));
+};
+async function jobDialog(id) {
+  const d = $("dlg"), body = h("div", {}, "正在读取");
+  fill(d, h("h2", {}, "批次 " + id), body, h("div", {class: "row end"}, h("button", {onclick: () => d.close()}, "关闭")));
+  if (!d.open) d.showModal();
+  while (d.open && body.isConnected) {
+    try {
+      const j = await get("/iot/v1/jobs/" + id);
+      fill(body, h("p", {}, progress(j)), j.items.length ? table(["位置", "操作", "用户号", "类型", "凭证", "状态"], j.items.map(x => tr([place(x), ACTION[x.action], x.user_id || "—", KIND[x.kind] || "—", x.credential || "—",
+        (OP[x.state] || x.state) + (x.lock_result ? "：" + (RESULT[x.lock_result] || x.lock_result) : "")]))) : h("p", {class: "soft"}, "全部由门锁确认。"));
+      if (j.done) break;
+    } catch (e) { fill(body, h("p", {class: "bad"}, e.message)); }
+    await nap(2000);
+  }
+}
+
+// Waits for a remote command; it is worth something for 30 seconds only.
+async function command(path, body) {
+  const m = await post(path, body);
+  say("已发出，等门锁确认");
+  for (let i = 0; i < 35; i++) {
+    const r = await get("/iot/v1/commands/" + m.msg_id);
+    if (r.status === "executed") return say(r.result === "OK" ? "门锁已执行" : "门锁拒绝：" + (RESULT[r.result] || r.result));
+    if (r.status === "failed" || r.status === "expired") throw new Error("门锁没有收到，指令已失效，不会补发");
+    await nap(1000);
+  }
+  throw new Error("没有等到门锁确认，请核对现场");
+}
+async function lockDialog(id) {
+  const base = "/iot/v1/locks/" + id, d = $("dlg");
+  const [l, access, hist, info] = await Promise.all([get(base), get(base + "/access"), get("/iot/v1/events?latest=1&limit=30&lock=" + id), ops() ? get(base + "/info") : null]);
+  const again = () => lockDialog(id), linked = l.state === "bound" && !l.phone_only;
+  const cfg = {autolock_s: h("input", {type: "number", size: 6}), volume: h("input", {type: "number", size: 4}), door_alarm_s: h("input", {type: "number", size: 6})};
+  const gw = {primary: h("input", {value: l.gateway || ""}), backup: h("input", {value: l.backup_gateway || ""})};
+  let tools = null;
+  if (ops()) {
+    const images = await get("/api/ota/images") || [];
+    const img = h("select", {}, images.map(i => h("option", {value: i.id}, i.version))), ota = h("span", {class: "soft"});
+    if (linked) get(`/api/locks/${id}/ota`).then(s => { ota.textContent = `${s.version}：${s.state} ${s.size ? Math.round(100 * s.offset / s.size) + "%" : ""} ${s.reason || ""}`; }, () => {});
+    tools = [h("h3", {}, "维护"), linked && h("div", {class: "row"},
+      field("自动上锁（秒）", cfg.autolock_s), field("音量", cfg.volume), field("门未关告警（秒）", cfg.door_alarm_s),
+      btn("保存设置", async () => { const b = {}; for (const [k, e] of Object.entries(cfg)) if (e.value !== "") b[k] = +e.value; await command(base + "/config", b); }),
+      btn("读取设备信息", async () => { await command(base + "/info", {}); await nap(500); again(); })),
+    info && Object.keys(info).length ? h("details", {}, h("summary", {}, "设备信息"), h("pre", {class: "scroll"}, JSON.stringify(info, null, 1))) : null,
+    !l.phone_only && h("div", {class: "row"}, field("主网关", gw.primary), field("备网关", gw.backup),
+      btn("指定网关", async () => { await post("/api/fleet/assign", {lock: id, primary: gw.primary.value.trim(), backup: gw.backup.value.trim()}); say("已保存，下次连接时写入门锁"); again(); }),
+      btn("改回自动选择", async () => { await post("/api/fleet/assign", {lock: id, auto: true}); say("已改回自动"); again(); })),
+    linked && images.length ? h("div", {class: "row"}, field("升级到", img), btn("开始升级", async () => { if (await confirmBox("升级固件", `${place(l)} 升级到 ${img.selectedOptions[0].text}，期间不影响开门。`)) { await post(`/api/locks/${id}/ota`, {image_id: img.value}); again(); } }), ota) : null,
+    h("div", {class: "row"}, btn("已更换前面板", async () => { if (await confirmBox("已更换前面板", "会删除这把锁里所有的指纹和人脸，之后要重新录入。", l.room)) { const j = await post(base + "/panel-replaced"); jobDialog(j.job_id); } }, "danger")),
+    h("p", {class: "soft"}, "更换主板和拆除门锁要在门前操作，请维修人员用小程序的“安装与维修”。")];
+  }
+  fill(d, h("h2", {}, place(l)), h("p", {}, online(l), "　电池 ", battery(l), `　网关 ${l.gateway || "—"}　最近通信 ${when(l.last_seen)}`), h("p", {class: "soft"}, "主板 ", h("code", {}, l.lock)),
+    linked ? h("div", {class: "row"}, btn("远程开门", async () => { if (await confirmBox("远程开门", `${place(l)} 的门会立即打开。30 秒内没送到就作废。`)) await command(base + "/unlock", {}); }, "main")) : null,
+    h("h3", {}, `授权名单（${access.length}）`), table(["用户号", "类型", "凭证", "有效至", "门锁确认", ""], access.map(g => tr([g.user_id, KIND[g.kind] || g.kind, g.credential || "—", when(g.valid_to), g.confirmed ? h("span", {class: "good"}, "✓ 已确认") : h("span", {class: "warn"}, "◌ 等待"),
+      btn("删除该用户", async () => { if (await confirmBox("删除用户", `用户 ${g.user_id} 在这把锁上的全部授权都会删除。`)) { const j = await post(base + "/credentials", {action: "revoke_user", user_id: g.user_id}, {"Idempotency-Key": "web-" + crypto.getRandomValues(new Uint32Array(3)).join("-")}); jobDialog(j.job_id); } })])), "没有授权"),
+    tools, h("h3", {}, "最近记录"), eventTable(hist.events), h("div", {class: "row end"}, h("button", {onclick: () => d.close()}, "关闭")));
+  if (!d.open) d.showModal();
+}
+
+async function open(name, arg) {
+  tab = name; clearTimeout(timer);
+  const mine = ++turn;
+  drawNav();
+  try {
+    const again = await PAGES[name][1]((...kids) => { if (mine === turn) $("page").replaceChildren(...kids.filter(Boolean)); }, arg);
+    if (again && mine === turn) timer = setTimeout(() => { if (mine === turn && !document.hidden) open(name, arg); else if (mine === turn) timer = setTimeout(() => open(name, arg), again); }, again);
+  } catch (e) {
+    if (mine !== turn) return;
+    if (e.status === 401) return login("密钥无效或已停用");
+    $("page").replaceChildren(h("div", {class: "card"}, h("p", {class: "bad"}, e.message), h("button", {onclick: () => open(name, arg)}, "重试")));
+  }
+}
+function drawNav() {
+  $("nav").replaceChildren(...Object.entries(PAGES).filter(([k]) => ops() || !OPS_ONLY.includes(k)).map(([k, [t]]) => h("button", {class: k === tab ? "on" : "", "aria-current": k === tab ? "page" : null, onclick: () => open(k)}, t)));
+  $("who").replaceChildren(me.name + " · " + ROLE[me.role] + " ", h("button", {onclick: () => login("")}, "退出"));
+}
+function login(message) {
+  clearTimeout(timer); turn++; key = ""; me = null; sessionStorage.removeItem("iot.key");
+  $("nav").replaceChildren(); $("who").replaceChildren();
+  const input = h("input", {type: "password", autocomplete: "current-password", size: 44});
+  $("page").replaceChildren(h("form", {class: "card", onsubmit: async ev => { ev.preventDefault(); key = input.value.trim(); await enter(); }}, h("h2", {}, "登录"),
+    h("p", {class: "soft"}, "使用运维管理员密钥。密钥只保留到关闭这个浏览器标签页。"), h("div", {class: "row"}, field("密钥", input), h("button", {class: "main"}, "进入")),
+    message ? h("p", {class: "bad", role: "alert"}, message) : null, h("p", {class: "soft"}, "安装人员请用小程序。没有小程序时可用", h("a", {href: "/install.html"}, "手工登记页"), "。")));
+  input.focus();
+}
+async function enter() {
+  try { me = await get("/iot/v1/me"); } catch (e) { return login(e.message); }
+  if (me.role !== "operator" && me.role !== "partner") return login("这把密钥只能在小程序里用于安装和维修");
+  sessionStorage.setItem("iot.key", key);
+  open("overview");
+}
+$("dlg").addEventListener("click", e => { if (e.target === $("dlg")) $("dlg").close(); });
+key ? enter() : login("");
+</script>
+</body>
+</html>
