@@ -259,8 +259,18 @@ func bulk() {
 	log.Print("ok   the repeated request changed nothing")
 }
 
+func remoteOpenings() (n int) {
+	for _, e := range events() {
+		if e.Type == "access" && e.Kind == "remote" && e.Result == "OK" {
+			n++
+		}
+	}
+	return n
+}
+
 func remote() {
 	ls := locks()
+	before := remoteOpenings()
 	took := make([]time.Duration, len(ls))
 	var wg sync.WaitGroup
 	for i, l := range ls {
@@ -292,13 +302,8 @@ func remote() {
 	log.Printf("ok   %d doors opened at the same time: half within %.1f s, 95%% within %.1f s, all within %.1f s", len(took),
 		took[len(took)/2].Seconds(), took[len(took)*95/100].Seconds(), took[len(took)-1].Seconds())
 
-	n := 0
-	for _, e := range events() {
-		if e.Type == "access" && e.Kind == "remote" && e.Result == "OK" {
-			n++
-		}
-	}
-	if n != len(ls) {
+	// A command is reported as executed only once its record is stored.
+	if n := remoteOpenings() - before; n != len(ls) {
 		log.Fatalf("FAIL %d remote openings in the records, not %d", n, len(ls))
 	}
 

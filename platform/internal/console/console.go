@@ -370,10 +370,12 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		if lostNote != "" {
 			c.AddEvent(eui, "cmd", lostNote)
 		}
+		if c.iot != nil { // first: whoever sees the command executed also finds its record
+			c.iot.answered(eui, m.MsgID, name)
+		}
 		c.Svc.OnResult(eui, m.MsgID, name)
 		if c.iot != nil {
 			c.iot.st.Access.Answer(eui, m.MsgID, name)
-			c.iot.answered(eui, m.MsgID, name)
 		}
 		if c.Reg.Fleet != nil {
 			before, _, _ := c.Reg.Fleet.Device(eui)
