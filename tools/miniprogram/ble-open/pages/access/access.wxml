@@ -15,8 +15,9 @@
       <view class="desc" wx:if="{{!done && !pending && action !== 'status'}}">{{action === 'open' ? '靠近门锁，打开手机蓝牙并触碰门锁键盘。' : hint}}</view>
       <view wx:if="{{action === 'open' && expiry}}" class="desc">本次离线钥匙有效至 {{expiry}}，到期后需联网续领。</view>
     </block>
-    <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="mainAction">{{busy ? '处理中' : !action ? (campusLogin ? '微信登录' : '扫描授权码') : done ? '返回首页' : pending ? (action === 'sync' ? '查询补发进度' : '重传回执') : action === 'open' ? '开门' : action === 'status' ? '查询状态' : button}}</button>
+    <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="mainAction">{{busy ? '处理中' : !action ? (campusLogin ? '微信登录' : '扫描授权码') : done ? '返回' : pending ? (action === 'sync' ? '查询补发进度' : '重传回执') : action === 'open' ? '开门' : action === 'status' ? '查询状态' : button}}</button>
     <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
   </view>
+  <button class="exit" wx:if="{{!action && configured}}" disabled="{{busy}}" bindtap="openStaff">我是安装维修人员</button>
   <button class="exit" wx:if="{{action && !pending && !done}}" disabled="{{busy}}" bindtap="clear">退出并清除本机授权</button>
 </view>

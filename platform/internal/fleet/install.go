@@ -50,6 +50,10 @@ func (f *Fleet) InstallLock(eui uint64, building string, floor int, room string,
 		f.mu.Unlock()
 		return Device{}, errors.New("lock not registered (import the factory file first)")
 	}
+	if d.State == StateRetired {
+		f.mu.Unlock()
+		return Device{}, errors.New("board was retired as faulty: wipe it with an unbind work order first")
+	}
 	if d.PhoneOnly || d.AwaitingTech || d.HeldUntil.After(f.cfg.Now()) {
 		f.mu.Unlock()
 		return Device{}, errors.New("finish the service order before changing the installation")
@@ -74,10 +78,10 @@ func (f *Fleet) InstallLock(eui uint64, building string, floor int, room string,
 			changed = append(changed, o.Primary, o.Backup)
 			o.Building, o.Floor, o.Room, o.Primary, o.Backup, o.Pinned = "", 0, "", "", "", false
 			o.State = StateRegistered
-			o.PhoneOnly = false
+			o.PhoneOnly, o.ReplacedBy = false, d.EUI
 		}
 	}
-	d.HeldFor, d.HeldUntil = "", time.Time{}
+	d.HeldFor, d.HeldUntil, d.ReplacedBy = "", time.Time{}, ""
 	d.Building, d.Floor, d.Room = building, floor, room
 	if d.InstalledAt.IsZero() {
 		d.InstalledAt = f.cfg.Now().UTC()
@@ -275,7 +279,7 @@ func (f *Fleet) Assign(lock uint64, primary, backup string, auto bool) (Device, 
 		f.mu.Unlock()
 		return Device{}, errors.New("lock not registered")
 	}
-	if d.PhoneOnly || d.AwaitingTech {
+	if d.PhoneOnly || d.AwaitingTech || d.State == StateRetired {
 		f.mu.Unlock()
 		return Device{}, errors.New("phone-only or awaiting technician activation")
 	}

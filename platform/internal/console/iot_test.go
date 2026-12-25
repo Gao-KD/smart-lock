@@ -21,6 +21,7 @@ import (
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
 	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
+	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
 
 const (
@@ -73,6 +74,7 @@ func newAccessBench(t *testing.T, phone bool) *accessBench {
 	b := &accessBench{t: t, key: key, pub: &capPub{}}
 	b.c = New("s", layout, dispatch.New(dispatch.Config{NextID: fl.NextID}, reg, Sealer{Fleet: fl, FleetOnly: true}, b.pub), time.Minute)
 	b.c.Reg = reg
+	b.c.Store = openStore(t, fl, filepath.Join(t.TempDir(), "iot.db"))
 	b.handler, err = b.c.IoTHandler(testPartner, testOps)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +83,27 @@ func newAccessBench(t *testing.T, phone bool) *accessBench {
 	b.req("POST", "/api/fleet/install", testOps, `{"code":"`+gw+`","building":"A","floor":2,"position":1}`, 200)
 	return b
 }
+
+func openStore(t *testing.T, fl *fleet.Fleet, path string) *store.Store {
+	st, err := store.Open(path, fl.DeriveKey("iot store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// sent runs the queue once and returns what went to the gateways since.
+func (b *accessBench) sent() []dispatch.Item {
+	n := len(b.pub.batches)
+	b.c.iot.pump(context.Background())
+	var out []dispatch.Item
+	for _, x := range b.pub.batches[n:] {
+		out = append(out, x.Items...)
+	}
+	return out
+}
+
 func (b *accessBench) req(method, path, token, body string, status int) map[string]any {
 	b.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -184,25 +207,29 @@ func TestIoTCredentials(t *testing.T) {
 	const body = `{"action":"grant","kind":"card","user_id":45,"uid":"aabbccdd","valid_to":"2035-01-01T00:00:00Z"}`
 	b.req("POST", root+"/credentials", testPartner, strings.Replace(body, "2035", "2020", 1), 400)
 	first := b.req("POST", root+"/credentials", testPartner, body, 202)
-	b.req("POST", root+"/credentials", testPartner, body, 202)
+	if again := b.req("POST", root+"/credentials", testPartner, body, 202); again["job_id"] != first["job_id"] {
+		t.Fatal("second job")
+	}
 	b.req("POST", root+"/credentials", testPartner, strings.Replace(body, "45", "46", 1), 409)
-	if len(b.pub.batches) != 1 {
+	items := b.sent()
+	if len(items) != 1 || len(b.sent()) != 0 {
 		t.Fatal("duplicate publish")
 	}
-	item := b.pub.batches[0].Items[0]
+	item := items[0]
 	msg, err := slp.OpenDown(b.key, mustEUI(lockID), item.AppPayload)
-	if err != nil || msg.Cmd != slp.CmdCredAdd || float64(msg.MsgID) != first["msg_id"] {
+	if err != nil || msg.Cmd != slp.CmdCredAdd || msg.MsgID != item.MsgID {
 		t.Fatal("wrong message")
 	}
 	data := slp.SealUp(b.key, item.LockEUI, 12, &slp.AppMsg{Cmd: slp.RspResult, MsgID: item.MsgID, TLV: []slp.TLV{slp.U8(slp.TLVResult, 0)}})
 	b.c.onLockUplink(item.LockEUI, upMsg{AppPayload: data})
-	result := b.req("GET", fmt.Sprintf("/iot/v1/commands/%d", item.MsgID), testPartner, "", 200)
-	if result["result"] != "OK" || result["status"] != "executed" {
-		t.Fatal(result)
+	b.sent()
+	if j := b.req("GET", fmt.Sprintf("/iot/v1/jobs/%v", first["job_id"]), testPartner, "", 200); j["ok"] != true || j["done"] != true {
+		t.Fatal(j)
 	}
 	for kind, typ := range map[string]byte{"fingerprint": 3, "face": 4} {
 		idx := uint16(513)
-		_, raw, err := (credentialRequest{User: 45, Action: "grant", Kind: kind, Index: &idx, Until: time.Now().Add(time.Hour)}).encode(time.Now())
+		c, err := (credentialRequest{User: 45, Action: "grant", Kind: kind, Index: &idx, Until: time.Now().Add(time.Hour)}).change(time.Now())
+		_, raw := command(store.Op{Action: c.Action, Kind: c.Kind, User: c.User, Until: c.Until}, c.Value)
 		m, _ := slp.ParseApp(append(make([]byte, slp.AppHdrLen), raw...))
 		x, _ := m.U8(slp.TLVCredType)
 		val, _ := m.U16(slp.TLVCredID)
@@ -289,16 +316,18 @@ func testActualPhone(t *testing.T, phone bool) {
 		}
 		result := b.req("POST", receiptPath, token, string(data), 200)
 		if action == "sync" {
-			if result["sync"] != "pending" || len(b.pub.batches) != 1 {
+			items := b.sent()
+			if result["sync"] != "pending" || len(items) != 1 {
 				t.Fatal(result)
 			}
-			item := b.pub.batches[0].Items[0]
+			item := items[0]
 			msg, err := slp.OpenDown(b.key, item.LockEUI, item.AppPayload)
 			if err != nil || msg.Cmd != slp.CmdCredAdd {
 				t.Fatal("wrong gateway sync")
 			}
 			payload := slp.SealUp(b.key, item.LockEUI, 49, &slp.AppMsg{Cmd: slp.RspResult, MsgID: item.MsgID, TLV: []slp.TLV{slp.U8(slp.TLVResult, 0)}})
 			b.c.onLockUplink(item.LockEUI, upMsg{AppPayload: payload})
+			b.sent()
 			v := b.req("POST", receiptPath, token, string(data), 200)
 			if v["sync"] != "ok" || v["completed"] != true || len(b.pub.batches) != 1 {
 				t.Fatal(v)
