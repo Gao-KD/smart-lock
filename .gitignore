@@ -7,5 +7,12 @@ build/
 .idea/
 .sim/
 .blesim/
+.DS_Store
+__pycache__/
+# KiCad 10 local history (a git repository of its own)
+.history/
+# third-party SDKs: install outside the repository, see docs/gateway/nrf52840-dk.md
+nRF5_SDK_*/
+ioLibrary_Driver/
 # copied from the nRF5 SDK by the nRF52 Makefiles
 firmware/*/port/nrf52/config/*/sdk_config.h

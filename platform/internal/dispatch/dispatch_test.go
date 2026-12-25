@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 )
 
 type fakeRegistry map[uint64]LockInfo
@@ -202,5 +204,81 @@ func TestBroadcastJobProgress(t *testing.T) {
 	}
 	if p, _ = s.Job(j.ID); !p.Done || p.LocksDone != 6 {
 		t.Fatalf("progress = %+v", p)
+	}
+}
+
+func credTLV(user uint32, uid string) []byte {
+	return slp.EncodeTLV([]slp.TLV{slp.U32(slp.TLVUserID, user), slp.U8(slp.TLVCredType, slp.CredCardUID), {Type: slp.TLVCredID, Value: []byte(uid)}})
+}
+
+// A grant that did not get through must not come back after the delete.
+func TestRevokedGrantIsNotResent(t *testing.T) {
+	user := slp.EncodeTLV([]slp.TLV{slp.U32(slp.TLVUserID, 45)})
+	for name, del := range map[string]Request{
+		"user":  {LockEUI: 1, Cmd: CmdUserDel, TLV: user, Priority: P2Management},
+		"card":  {LockEUI: 1, Cmd: CmdCredDel, TLV: credTLV(45, "aaaa"), Priority: P2Management},
+		"clear": {LockEUI: 1, Cmd: CmdCredClear, Priority: P2Management},
+		"newer": {LockEUI: 1, Cmd: CmdCredAdd, TLV: credTLV(45, "aaaa"), Priority: P2Management},
+	} {
+		for _, failFirst := range []bool{true, false} {
+			pub := &capture{}
+			s := New(Config{}, building(10), fakeSealer{}, pub)
+			submit := func(r Request) uint32 {
+				ids, err := s.Submit(context.Background(), []Request{r})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ids[0]
+			}
+			add := submit(Request{LockEUI: 1, Cmd: CmdCredAdd, TLV: credTLV(45, "aaaa"), Priority: P2Management})
+			other := submit(Request{LockEUI: 1, Cmd: CmdCredAdd, TLV: credTLV(46, "bbbb"), Priority: P2Management})
+			fail := func() {
+				s.OnAck(GatewayAck{MsgID: add, State: "failed"})
+				s.OnAck(GatewayAck{MsgID: other, State: "failed"})
+			}
+			if failFirst {
+				fail()
+			}
+			id := submit(del)
+			if !failFirst {
+				fail()
+			}
+			s.OnResult(1, id, "OK")
+			want := 1 // the other member's card
+			if name == "clear" {
+				want = 0
+			}
+			if n := s.LockSeen(context.Background(), 1); n != want {
+				t.Fatalf("%s failFirst=%v: resent %d, want %d", name, failFirst, n, want)
+			}
+		}
+	}
+}
+
+// A gateway that was cut off delivers the grant after the delete ran.
+func TestLateGrantIsTakenBack(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		pub := &capture{}
+		s := New(Config{}, building(10), fakeSealer{}, pub)
+		add := Request{LockEUI: 1, Cmd: CmdCredAdd, TLV: credTLV(45, "aaaa"), Priority: P2Management}
+		a, _ := s.Submit(context.Background(), []Request{add})
+		d, _ := s.Submit(context.Background(), []Request{{LockEUI: 1, Cmd: CmdUserDel, TLV: slp.EncodeTLV([]slp.TLV{slp.U32(slp.TLVUserID, 45)}), Priority: P2Management}})
+		s.OnResult(1, d[0], "OK")
+		if again { // moved back in: the card is wanted
+			n, _ := s.Submit(context.Background(), []Request{add})
+			s.OnResult(1, n[0], "OK")
+		}
+		before := len(pub.batches)
+		s.OnResult(1, a[0], "OK")
+		s.OnResult(1, a[0], "OK")
+		if again {
+			if len(pub.batches) != before {
+				t.Fatal("deleted a card that was granted again")
+			}
+			continue
+		}
+		if len(pub.batches) != before+1 || pub.batches[before].Items[0].AppPayload[0] != CmdCredDel {
+			t.Fatalf("batches = %+v", pub.batches[before:])
+		}
 	}
 }

@@ -261,7 +261,8 @@ int hal_nvm_write(uint16_t key, const void *data, size_t len)
 
 void hal_nvm_erase_all(void)
 {
-    /* AUTH_NO and the LOG_SEQ bound (LOCK_NVM_SYS) stay: they only ever grow */
+    /* AUTH_NO, the LOG_SEQ bound (LOCK_NVM_SYS) and the time bounds
+     * (LOCK_NVM_TIME) stay: they stop old commands from being played back */
     static const uint16_t keys[] = {NVM_IDENTITY, NVM_TXCTR, NVM_BINDING, LOCK_NVM_CFG, LOCK_NVM_OTA};
     char name[12];
     for (size_t i = 0; i < ARRAY_SIZE(keys); i++) {

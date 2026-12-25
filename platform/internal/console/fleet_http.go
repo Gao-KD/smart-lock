@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
@@ -66,13 +67,16 @@ func (c *Console) sendBinding(eui uint64, gw string) {
 	if fl == nil || !fl.HasLock(eui) {
 		return
 	}
+	c.bindMu.Lock() // link and uplink messages arrive in parallel
+	defer c.bindMu.Unlock()
 	d, _, _ := fl.Device(eui)
 	if d.AwaitingTech {
 		return
 	}
 	if d.State == fleet.StateBinding && len(d.BindMsgs) > 0 {
 		for _, id := range d.BindMsgs {
-			if st, ok := c.Svc.Status(id); ok && st == dispatch.StatusExpired {
+			// Unknown: the platform restarted since, its queue is gone.
+			if st, ok := c.Svc.Status(id); !slices.Contains(d.BindDone, id) && (!ok || st == dispatch.StatusExpired) {
 				fl.ResetBinding(eui) // nobody will re-send them: start over
 				break
 			}
@@ -97,6 +101,17 @@ func (c *Console) sendBinding(eui uint64, gw string) {
 	}
 	fl.BindingSent(eui, ids)
 	c.AddEvent(eui, "cmd", fmt.Sprintf("经 %s 下发绑定：主网关 %s，备网关 %s（指令 %v）", gw, d.Primary, orDash(d.Backup), ids))
+}
+
+// resumeBinding: after a platform restart a connected lock sends no new
+// "link up"; its next message (heartbeat at the latest) restarts a binding
+// whose commands the old process took with it.
+func (c *Console) resumeBinding(eui uint64, gw string) {
+	if fl := c.Reg.Fleet; fl != nil && fl.Listed(eui, gw) {
+		if d, _, ok := fl.Device(eui); ok && d.State == fleet.StateBinding {
+			c.sendBinding(eui, gw)
+		}
+	}
 }
 
 func orDash(s string) string {

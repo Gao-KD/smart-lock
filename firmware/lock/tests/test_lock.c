@@ -569,6 +569,10 @@ static void test_ble_offline_token(void)
     relock();
     tok[0] ^= 1; /* forged user id */
     CHECK_EQ(lock_app_ble(&app, tok, 17), SLP_RESULT_DENIED);
+    make_ble_token(9001, now + 3600, 0, tok);
+    hal_set_unix_time(0); /* battery changed, no gateway yet: expiry unknown */
+    CHECK_EQ(lock_app_ble(&app, tok, 17), SLP_RESULT_EXPIRED);
+    hal_set_unix_time(now);
     make_ble_token(9001, now - 1, 0, tok);
     CHECK_EQ(lock_app_ble(&app, tok, 17), SLP_RESULT_EXPIRED);
 

@@ -416,3 +416,35 @@ func TestIoTFieldReplace(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+// The platform restarts while binding CONFIGs are on their way: the next
+// message of the (still connected) lock must start the binding again.
+func TestBindingSurvivesRestart(t *testing.T) {
+	b := newAccessBench(t, false)
+	fl, eui := b.c.Reg.Fleet, mustEUI(lockID)
+	d, _, _ := fl.Device(eui)
+	b.c.sendBinding(eui, d.Primary)
+	if d, _, _ = fl.Device(eui); d.State != fleet.StateBinding || len(b.pub.batches) != 1 {
+		t.Fatalf("%s, %d batches", d.State, len(b.pub.batches))
+	}
+	b.c.resumeBinding(eui, d.Primary) // still in flight: nothing to do
+	if len(b.pub.batches) != 1 {
+		t.Fatal("binding sent twice")
+	}
+	pub := &capPub{}
+	c := New("s", b.c.Reg.Layout, dispatch.New(dispatch.Config{NextID: fl.NextID}, b.c.Reg, Sealer{Fleet: fl, FleetOnly: true}, pub), time.Minute)
+	c.Reg, c.fleetOnly = b.c.Reg, true
+	c.LoadFleet()
+	beat := slp.SealUp(b.key, eui, 9, &slp.AppMsg{Cmd: slp.EvtHeartbeat, MsgID: 9})
+	msg, _ := json.Marshal(map[string]any{"lock_eui": lockID, "app_payload": beat})
+	c.HandleUplink(d.Primary, "up/event", msg)
+	if len(pub.batches) != 1 {
+		t.Fatalf("binding not restarted: %d batches", len(pub.batches))
+	}
+	for _, it := range pub.batches[0].Items {
+		c.onLockUplink(eui, upMsg{AppPayload: slp.SealUp(b.key, eui, 10+it.MsgID%16, &slp.AppMsg{Cmd: slp.RspResult, MsgID: it.MsgID, TLV: []slp.TLV{slp.U8(slp.TLVResult, 0)}})})
+	}
+	if d, _, _ = fl.Device(eui); d.State != fleet.StateBound {
+		t.Fatal(d.State)
+	}
+}

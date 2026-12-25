@@ -270,6 +270,7 @@ static uint8_t factory_reset(ble_node_t *n, const slp_app_hdr_t *h, const slp_ap
         return SLP_RESULT_BUSY;
     }
     /* one atomic write: from here a power cut finishes the reset at boot */
+    lock_app_time_on_reset(n->app, h->expires_at);
     n->app->sys.auth_no = auth;
     n->app->sys.reset_pending = vs[0];
     lock_app_save_sys(n->app);
@@ -650,9 +651,7 @@ static void phone_open(ble_node_t *n, const uint8_t *d)
     const uint8_t *pub = d + 1;
     slp_key_handle_t kh;
     bool have, ok = phone_check(n, d, false, &kh, &have);
-    /* A standalone lock cannot recover time from a gateway after power loss. */
-    slp_result_t res = n->link.phone_only && !hal_unix_time() ? SLP_RESULT_EXPIRED :
-        lock_app_ble_open(n->app, slp_le32(pub), slp_le32(pub + 4), pub[8], ok);
+    slp_result_t res = lock_app_ble_open(n->app, slp_le32(pub), slp_le32(pub + 4), pub[8], ok);
     if (res == SLP_RESULT_OK) {
         n->phone_opens++;
     } else {
