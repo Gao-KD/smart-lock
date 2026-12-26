@@ -237,7 +237,7 @@ async function home(page) {
   const name = id => schools.find(s => s.id === id)?.name || "";
   const live = schools.filter(s => s.link === "online");
   const todo = [
-    ...schools.filter(s => s.link === "lost").map(s => [s.name + " 已断开", "最后上报 " + ago(s.last_at) + "。校内照常运行，请本校检查外网", () => go(s.id)]),
+    ...schools.filter(s => s.link === "lost").map(s => [s.name + " 已断开", "最后上报 " + ago(s.last_at) + "。请本校检查外网和本校平台", () => go(s.id)]),
     ...live.flatMap(s => s.buildings.filter(b => b.gateways_off).map(b => [`${s.name} ${label(b)}`, `${b.gateways_off} 台网关离线，${b.offline} 把锁离线`, () => go(s.id, b.building)])),
     ...recent.slice(0, 5).map(a => [`${ALARM[a.type] || a.type}：${placeOf(a)}`, `${name(a.school)}，${ago(a.at)}`, () => go(a.school, a.building, a.room)]),
     ...live.flatMap(s => s.buildings.filter(b => !b.gateways_off && b.offline >= 5 && b.offline * 5 >= b.locks).map(b => [`${s.name} ${label(b)}`, `${b.offline} 把锁离线，网关正常`, () => go(s.id, b.building)])),
@@ -255,7 +255,7 @@ async function site(page) {
   const head = [h("button", {class: "back", "data-k": "back", onclick: () => go("")}, "← 全部学校"),
     h("div", {class: "head"}, h("div", {}, h("h1", {}, s.name), linkText(s), s.version && h("span", {class: "soft"}, "　平台版本 " + s.version)), h("button", {"data-k": "set", onclick: () => schoolDialog(s)}, "学校设置"))];
   if (s.link === "waiting") return page(head, h("div", {class: "card"}, h("h2", {}, "等待接入"), h("p", {}, "在这所学校的平台上设置接入码并重启，它会主动连上总后台。"), h("p", {class: "soft"}, "接入码只在生成时显示一次。没有保存的话，请在“学校设置”里重新生成。")));
-  const lost = s.link === "lost" && h("p", {class: "hint alert"}, h("span", {}, h("b", {}, `总后台与这所学校断开，最后上报 ${ago(s.last_at)}。`), "下面是断开前的状态。校内开门、授权下发和本校平台不受影响。"));
+  const lost = s.link === "lost" && h("p", {class: "hint alert"}, h("span", {}, h("b", {}, `总后台与这所学校断开，最后上报 ${ago(s.last_at)}。`), "下面是断开前的状态。如果只是外网中断，校内开门和授权下发不受影响。"));
   if (!st || !st.buildings.length) return page(head, lost, h("div", {class: "card"}, h("p", {}, "这所学校还没有建楼栋。请在本校平台的“楼栋”里新增。")));
   const doors = new Map(st.locks.map(l => [l.building + "\n" + l.room, l])), sums = new Map(s.buildings.map(b => [b.building, b]));
   const all = st.buildings.map(b => ({...b, sum: sums.get(b.building) || {floors: []}, levels: [...b.floors].sort((x, y) => y.floor - x.floor).map(f => ({floor: f.floor, rooms: [...f.rooms].sort(byName).map(room => {
