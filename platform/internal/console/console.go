@@ -17,6 +17,8 @@ import (
 	"github.com/Gao-KD/smart-lock/common/slpgo/simnet"
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
+	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
+	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
 
 // LockView is what the platform knows about a lock from its uplinks.
@@ -62,7 +64,9 @@ type LockView struct {
 	LinkRole  string `json:"link_role,omitempty"`
 	LinkDowns int    `json:"link_downs,omitempty"`
 
-	upseq      uint32 // highest UPSEQ accepted
+	linkKnown  bool            // a gateway reported this lock since the platform started
+	stored     map[uint32]bool // LOG_SEQs in the event store from before the start
+	upseq      uint32          // highest UPSEQ accepted
 	upseqValid bool
 	upseqWin   uint64 // bit i: UPSEQ upseq-i already accepted
 	logSeen    map[uint32]bool
@@ -114,6 +118,13 @@ type Console struct {
 	OfflineAfter time.Duration
 	FleetOpt     FleetOptions // production devices (Reg.Fleet), see fleet_http.go
 	fleetOnly    bool         // IoT listener never falls back to simulation keys
+
+	Store *store.Store // IoT service: durable queue, events, audit, keys
+	// BrokerUp tells the credential queue whether publishing makes sense.
+	BrokerUp func() bool
+	iot      *iotAPI
+	// KeepEvents: how long events, audit entries and finished jobs are kept.
+	KeepEvents time.Duration
 
 	bindMu   sync.Mutex // one sendBinding at a time, taken before mu
 	mu       sync.Mutex
@@ -269,6 +280,9 @@ func (c *Console) HandleUplink(gateway, kind string, payload []byte) {
 			c.addEventLocked(0, "system", fmt.Sprintf("网关 %s %s", gateway, state))
 		}
 		c.mu.Unlock()
+		if c.iot != nil && (prev == nil && !s.Online || prev != nil && prev.Online != s.Online) {
+			c.iot.gatewayEvent(gateway, s.Online)
+		}
 	}
 }
 
@@ -306,6 +320,15 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		// The lock retransmitted because our ACK got lost: already handled.
 		c.mu.Unlock()
 		return
+	}
+	fresh := true
+	if c.iot != nil {
+		defer func() { // after c.mu is released, before the broker is acknowledged
+			if fresh {
+				c.iot.lockEvent(eui, m)
+			}
+			c.iot.st.Access.Seen(eui)
+		}()
 	}
 	defer c.onOpsUplink(eui, m) // v1.1 fields and OTA (runs after c.mu is released)
 	if v, ok := m.U8(slp.TLVFlags); ok {
@@ -347,9 +370,19 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		if lostNote != "" {
 			c.AddEvent(eui, "cmd", lostNote)
 		}
+		if c.iot != nil { // first: whoever sees the command executed also finds its record
+			c.iot.answered(eui, m.MsgID, name)
+		}
 		c.Svc.OnResult(eui, m.MsgID, name)
+		if c.iot != nil {
+			c.iot.st.Access.Answer(eui, m.MsgID, name)
+		}
 		if c.Reg.Fleet != nil {
+			before, _, _ := c.Reg.Fleet.Device(eui)
 			c.Reg.Fleet.OnResult(eui, m.MsgID, name == "OK" || !c.fleetOnly && name == "DUPLICATE")
+			if d, _, _ := c.Reg.Fleet.Device(eui); c.iot != nil && before.State == fleet.StateBinding && d.State == fleet.StateBound {
+				c.iot.deviceEvent(d, "bound", nil)
+			}
 		}
 		rec, _ := c.Svc.Record(m.MsgID)
 		if rec.Group == 0 {
@@ -358,12 +391,12 @@ func (c *Console) onLockUplink(eui uint64, u upMsg) {
 		c.Svc.LockSeen(context.Background(), eui)
 		return
 	case slp.EvtAccess, slp.EvtAlarm, slp.EvtDoor, slp.EvtUnlockReq:
-		if !c.noteRecord(l, m) {
+		if fresh = c.noteRecord(l, m); !fresh {
 			break // already have this record (READ_LOG re-sent it)
 		}
 		c.onRecord(eui, l, m)
 	case slp.EvtBattery:
-		if !c.noteRecord(l, m) {
+		if fresh = c.noteRecord(l, m); !fresh {
 			break
 		}
 		lv, _ := m.U8(slp.TLVBattLevel)
@@ -548,6 +581,7 @@ func (c *Console) onLink(gateway string, eui uint64, lm linkMsg) {
 		cur = l.Gateway
 	}
 	var text string
+	l.linkKnown = l.linkKnown || lm.State == "up" || gateway == cur
 	switch lm.State {
 	case "up":
 		c.Reg.Routes.Set(eui, gateway)
@@ -579,6 +613,9 @@ func (c *Console) onLink(gateway string, eui uint64, lm linkMsg) {
 	}
 	c.addEventLocked(eui, "link", text)
 	c.mu.Unlock()
+	if c.iot != nil {
+		c.iot.linkEvent(eui, gateway, lm)
+	}
 	if lm.State == "up" {
 		c.Svc.LockSeen(context.Background(), eui)
 		c.sendBinding(eui, gateway)

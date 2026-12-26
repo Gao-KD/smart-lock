@@ -11,7 +11,7 @@ const status = { ...door, id: 'status', role: 'warden', action: 'status', room: 
 const job = { ...door, id: 'job1', role: 'technician', action: 'replace', spares: [spare] };
 const token = 'session-token';
 const requests = [], expected = [], replies = [], operations = [], confirmations = [];
-let current;
+let current, clockLost = false;
 
 function page(campusLogin = true, host = origin) {
   if (current) current.onUnload();
@@ -24,11 +24,14 @@ function page(campusLogin = true, host = origin) {
     };
   };
   delete require.cache[require.resolve('../pages/access/access')];
+  delete require.cache[require.resolve('../utils/api')];
   require('../pages/access/access');
+  current.onLoad();
   current.onShow();
   return current;
 }
 
+global.getApp = () => ({});
 global.wx = {
   login: o => o.success({ code: 'wx-code' }),
   scanCode: o => o.success({ result: 'A'.repeat(26) }),
@@ -45,11 +48,16 @@ global.wx = {
 };
 
 ble.findLock = async eui => ({ eui, small: true });
-ble.openDoor = async (device, key) => {
+ble.openDoor = async (device, key, log, signTime) => {
+  if (clockLost) {
+    clockLost = false;
+    assert.equal((await signTime('0001020304050607')).time, 'signed');
+  }
   operations.push('open ' + device.eui);
   return { verified: key.lock === device.eui, code: 0 };
 };
-ble.findServiceBoard = async ids => ({ eui: ids[0] });
+// Both boards announce a pressed button; the page must pick the right one.
+ble.findPressed = async () => [lock, spare, '5a0000000000dead'].map(eui => ({ eui }));
 ble.prove = async device => 'proof-' + device.eui;
 ble.maintain = async device => {
   operations.push('maintain ' + device.eui);
@@ -97,6 +105,11 @@ async function student() {
   assert.deepEqual(operations, []);
   // A double tap must use one cached key and only send one BLE command.
   await Promise.all([p.operate(), p.operate()]);
+  assert.equal(p.data.status, '开门成功');
+  assert.deepEqual(operations.splice(0), ['open ' + lock]);
+  clockLost = true; // battery changed: the same tap sets the clock and opens
+  reply('time', token, { lock, nonce: '0001020304050607' }, { lock, time: 'signed' });
+  await p.operate();
   assert.equal(p.data.status, '开门成功');
   assert.deepEqual(operations.splice(0), ['open ' + lock]);
   p.expires = Date.now() - 1;
@@ -160,8 +173,9 @@ async function technician() {
   select(job, { prepared: spare });
   await choose(p, job);
   assert.equal(p.data.replacement, spare);
+  reply('field', token, { lock }, { lock });
   await p.operate(); // Declining destruction must not issue a package.
-  assert.deepEqual(operations.splice(0), ['核验主板', '确认清除']);
+  assert.deepEqual(operations.splice(0), ['是这把', '确认清除']);
   reply('field', token, { lock }, { lock });
   reply('package', token, { lock, proof: 'proof-' + lock }, { lock });
   const receipt = { lock, relay_up: ['receipt-' + lock] };
@@ -177,7 +191,7 @@ async function technician() {
   reply('package', token, { lock: spare, proof: 'proof-' + spare }, { lock: spare });
   reply('receipts', token, { lock: spare, relay_up: ['receipt-' + spare] }, { completed: true });
   await p.operate();
-  assert.deepEqual(operations.splice(0), ['核验主板', 'maintain ' + spare]);
+  assert.deepEqual(operations.splice(0), ['是这把', 'maintain ' + spare]);
   assert.equal(p.data.done, true);
   reply('grants', identity.account, {}, { grants: [] });
   await p.back();
@@ -186,10 +200,13 @@ async function technician() {
 }
 
 async function lab() {
-  const p = page(false);
+  const p = page();
+  reply('login', null, { code: 'wx-code' }, null, 501);
+  await p.login();
+  assert.match(p.data.status, /扫描/); // no WeChat login here: the code still works
   reply('exchange', null, { ticket: 'A'.repeat(26) }, { ...door, session: token });
   key();
-  await p.login();
+  await p.scan();
   assert.equal(p.data.action, 'open');
   p.scopeUntil = Date.now() - 1;
   p.onShow();

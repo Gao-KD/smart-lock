@@ -43,11 +43,11 @@ async function scans() {
     startBluetoothDevicesDiscovery: o => { o.success(); found({ devices }); },
     stopBluetoothDevicesDiscovery: o => { stops++; o.success(); },
   };
-  assert.equal((await ble.findServiceBoard([room], 1)).eui, room);
-  await assert.rejects(ble.findServiceBoard([room, spare], 1), /多块/);
-  devices = [adv(room, 0x60, -20), adv(spare, 0xe0, -20)];
-  await assert.rejects(ble.findServiceBoard([room], 1), /未发现/);
-  assert.equal(stops, 3);
+  // Nearest first, both kept: which one is at this door is asked later.
+  assert.deepEqual((await ble.findPressed(1)).map(d => d.eui), [spare, room]);
+  devices = [adv(room, 0x60, -20), adv(spare, 0xe0, -20)]; // only one button pressed
+  assert.deepEqual((await ble.findPressed(1)).map(d => d.eui), [spare]);
+  assert.equal(stops, 2);
   await ble.closeAdapter();
   let closed = false;
   global.wx = {
