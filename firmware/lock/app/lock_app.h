@@ -205,6 +205,8 @@ void lock_app_tick(lock_app_t *a);
  * time lies beyond that, it was wrong; forget it so the lock can be set up. */
 void lock_app_time_on_reset(lock_app_t *a, uint32_t expires_at);
 int32_t lock_app_time_sync(lock_app_t *a, uint32_t unix_s);
+/* Time that was signed for a nonce of this lock a moment ago (phone, 11.8). */
+void lock_app_time_fresh(lock_app_t *a, uint32_t unix_s);
 
 /* Samples the battery; queues SLP_EVT_BATTERY when the level changes. */
 slp_batt_level_t lock_app_battery_check(lock_app_t *a);

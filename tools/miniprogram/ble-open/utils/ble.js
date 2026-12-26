@@ -187,7 +187,18 @@ async function legacyCapacity(deviceId, required) {
   return mtu - 3;
 }
 
-async function transact(device, key, log, maintenance) {
+// The platform signs its time for the nonce this connection started with, so
+// the phone can carry it but neither change nor keep it (11.8).
+async function setTime(send, signTime, eui, nonceL, log) {
+  log('正在给门锁校时');
+  const signed = await signTime(p.bytesToHex(nonceL));
+  const time = p.hexToBytes(signed.time);
+  if (signed.lock !== eui || time.length !== 13 || time[0] !== p.PH_TIME) throw new Error('校时数据不符');
+  const reply = await send(time);
+  if (reply.length !== 2 || reply[0] !== p.PH_TIME_RSP || reply[1] !== 0) throw new Error('门锁没有接受校时');
+}
+
+async function transact(device, key, log, maintenance, signTime) {
   const deviceId = typeof device === 'string' ? device : device.deviceId;
   const small = device.small === true;
   const eui = key.lock.toLowerCase();
@@ -228,6 +239,7 @@ async function transact(device, key, log, maintenance) {
       if (reply.length !== 10 || reply[0] !== 12) throw new Error('主板未确认现场操作');
       return p.bytesToHex(reply);
     }
+    if (signTime) await setTime(send, signTime, eui, ch.nonceL, log);
     const nonceP = await randomBytes(8);
     const login = (maintenance ? p.maintAuth : p.phoneOpen)(kph, eui, pub, ch.nonceL, nonceP);
     let id = 1;
@@ -254,8 +266,16 @@ async function transact(device, key, log, maintenance) {
   }
 }
 
-const openDoor = (device, key, log) => transact(device, key, log, false);
-const maintain = (device, pkg, log) => transact(device, pkg, log, true);
+// The lock says EXPIRED when its clock is lost (battery change) or runs fast.
+// Set it over a second connection, on which the key is tried once more.
+async function openDoor(device, key, log, signTime) {
+  const r = await transact(device, key, log, false);
+  if (!signTime || !r.verified || r.code !== 1) return r;
+  await sleep(300);
+  return transact(device, key, log, false, signTime);
+}
+// Maintenance always has the platform at hand: set the clock first.
+const maintain = (device, pkg, log, signTime) => transact(device, pkg, log, true, signTime);
 const prove = (device, challenge, log) => transact(device, challenge, log, true);
 
 module.exports = { openAdapter, closeAdapter, startScan, findLock, findPressed, openDoor, maintain, prove, sleep };

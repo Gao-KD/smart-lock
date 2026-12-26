@@ -123,6 +123,7 @@ Page({
     this.setData({ expiry: d.getHours() + ' 时 ' + d.getMinutes() + ' 分' });
     return key;
   },
+  signTime(nonce) { return post('time', { lock: this.data.lock, nonce }, this.session); },
   operate() {
     return this.run(async () => {
       const { action, lock } = this.data;
@@ -141,7 +142,7 @@ Page({
         if (!device) throw new Error('未发现门锁，请触碰键盘后重试');
         if (this.closed) return;
         progress('正在验证钥匙');
-        const result = await ble.openDoor(device, key, () => {});
+        const result = await ble.openDoor(device, key, progress, nonce => this.signTime(nonce));
         if (!result.verified) throw new Error('门锁回执校验失败');
         if (result.code !== 0) throw new Error(result.text || result.name);
         progress('开门成功');
@@ -181,7 +182,7 @@ Page({
     progress('主板已核验，等待重新连接');
     const confirmed = await ble.findLock(lock, 10000, () => {});
     if (!confirmed || !confirmed.small || this.closed) throw new Error('连接中断，请核对工单后重试');
-    this.receipts = await ble.maintain(confirmed, pkg, progress);
+    this.receipts = await ble.maintain(confirmed, pkg, progress, nonce => this.signTime(nonce));
     this.setData({ pending: true });
     await this.upload();
   },

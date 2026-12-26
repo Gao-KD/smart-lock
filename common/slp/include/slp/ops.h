@@ -80,6 +80,9 @@
 #define SLB_PH_NEXT       0x0Au /* tx id, next offset (ACK or pull) */
 #define SLB_PH_FIELD      0x0Bu /* server challenge[16] */
 #define SLB_PH_FIELD_RSP  0x0Cu /* mode, AppMAC(K_app, EUI, "BFP"|mode|challenge)[8] */
+#define SLB_PH_TIME       0x0Du /* unix u32, AppMAC(K_app, EUI, "BTM"|unix|nonce_l)[8]; before login */
+#define SLB_PH_TIME_LEN   13u
+#define SLB_PH_TIME_RSP   0x0Eu /* result */
 #define SLB_FIELD_MS      60000u
 #define SLB_TOKEN_F_MAINT 0x10u /* maintenance token: login, relay, OTA; does not unlock */
 
