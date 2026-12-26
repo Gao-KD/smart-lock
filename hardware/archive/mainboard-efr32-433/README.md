@@ -1,6 +1,10 @@
-# 门锁主板 rev A：KiCad 8 工程
+# 门锁主板 rev A：KiCad 8 工程（已停用）
 
-按 [docs/hardware/board-spec.md](../../docs/hardware/board-spec.md) 生成的门锁后面板主板 KiCad 工程。原理图连接与规格第 3 节引脚表、[`firmware/lock/port/efr32/board.h`](../../firmware/lock/port/efr32/board.h) 一一对应，板子照此做出来就能直接跑仓库里的固件。macOS 上安装 KiCad、导出生产文件、在嘉立创下单的步骤见 [docs/hardware/kicad-macos.md](../../docs/hardware/kicad-macos.md)。
+> **已停用，不要照此打样或采购。** 这是早期 EFR32FG28 + 433 MHz 方案的存档。现行方案是纯蓝牙，门锁主控待定，见 [硬件交付说明](../../../docs/hardware/handoff.md)。
+
+按 [board-spec.md](board-spec.md) 生成的门锁后面板主板 KiCad 工程。原理图连接与规格第 3 节引脚表、[`firmware/lock/port/efr32/board.h`](../../../firmware/lock/port/efr32/board.h) 一一对应，板子照此做出来就能直接跑仓库里的固件。macOS 上安装 KiCad、导出生产文件、在嘉立创下单的步骤见 [kicad-macos.md](kicad-macos.md)。
+
+格式统一为 **KiCad 8**。PCB 曾被 KiCad 10 打开并另存过一次，除格式外没有布局改动，已恢复成 KiCad 8 版本。用新版 KiCad 查看时请先复制到仓库外。
 
 ## 目录
 
@@ -118,7 +122,7 @@ PAVDD（U1 第 25 脚，同时给 433 MHz 的 L101 馈电）是单独的 `PAVDD`
 代价：
 - 电池通路多一颗 MOS，导通电阻约为原来的 2 倍（两颗 AO3401A 串联约 0.1 Ω），超过规格写的 ≤ 50 mΩ。电机堵转 450 mA 时压降约 50 mV。在意的话两颗都换成更低 Rds(on) 的 P-MOS。
 - 插 USB 期间，电池经 R16 → Q8 有约 60–84 µA 电流，只在应急供电时出现。不插 USB 时，这部分电路没有直流耗电（R1 两端同电位，R16 只接栅极）。
-- 规格已同步：`docs/hardware/board-spec.md` 第 1、2、6.9、7 节。
+- 规格已同步：`board-spec.md` 第 1、2、6.9、7 节。
 
 ## 默认不贴（DNP）的器件
 
@@ -164,8 +168,8 @@ ANT1（433 MHz 弹簧天线）没有嘉立创编号，需要手焊，不在 `bom
 改连接请改 `tools/gen_project.py`（同时改规格和 `board.h`），然后运行：
 
 ```bash
-cd hardware/mainboard
-docker run --rm -v "$PWD/../..":/repo -w /repo/hardware/mainboard kicad/kicad:8.0 tools/build.sh
+cd hardware/archive/mainboard-efr32-433
+docker run --rm -v "$PWD/../../..":/repo -w /repo/hardware/archive/mainboard-efr32-433 kicad/kicad:8.0 tools/build.sh
 ```
 
 脚本依次生成原理图、跑 ERC、核对网表和引脚表、生成 PCB、跑原理图/PCB 一致性检查、导出 PDF。**注意**：重新生成会覆盖原理图和 PCB，开始手工布局之后就不要再跑它，直接在 KiCad 里改。

@@ -2,7 +2,7 @@
  * Board definition of the lock mainboard, revision A (EFR32FG28B322F1024IM68).
  *
  * THIS FILE IS THE PIN MAP. The schematic must follow it, and the firmware
- * reads every pin from here, so a board drawn to docs/hardware/board-spec.md
+ * reads every pin from here, so a board drawn to hardware/archive/mainboard-efr32-433/board-spec.md
  * runs the firmware unchanged. If the hardware has to move a signal, change
  * it here (and in the spec) in the same commit; tests/test_board.c checks
  * the constraints below on every build.
