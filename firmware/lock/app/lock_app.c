@@ -892,6 +892,22 @@ int32_t lock_app_time_sync(lock_app_t *a, uint32_t unix_s)
     return 0;
 }
 
+void lock_app_time_fresh(lock_app_t *a, uint32_t unix_s)
+{
+    int32_t d = (int32_t)(unix_s - hal_unix_time());
+    if (d <= 2 && d >= -2) {
+        return; /* nothing to correct: spare the flash */
+    }
+    /* A fast clock has pushed the hourly bound ahead as well. */
+    a->tm.floor = unix_s;
+    if (a->tm.last_sync > unix_s) {
+        a->tm.last_sync = unix_s;
+    }
+    save_time(a);
+    hal_set_unix_time(unix_s);
+    a->clock_fixes++;
+}
+
 slp_batt_level_t lock_app_battery_check(lock_app_t *a)
 {
     uint16_t mv = hal_battery_mv();

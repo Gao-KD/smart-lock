@@ -23,6 +23,7 @@ const (
 	PhChallengeLen = 18
 	PhOpenLen      = 26
 	PhResultLen    = 6
+	PhTime         = 0x0d
 )
 
 // PhonePub is the token's public part: USER_ID u32 | VALID_TO u32 | FLAGS u8.
@@ -44,6 +45,14 @@ func ParsePhoneChallenge(b []byte) (eui uint64, nonce []byte, err error) {
 		return 0, nil, errors.New("ble: not a phone CHALLENGE")
 	}
 	return binary.LittleEndian.Uint64(b[2:]), append([]byte(nil), b[10:18]...), nil
+}
+
+// PhoneTime builds TIME: the platform's clock, signed for the nonce of the
+// phone connection it is meant for (platform side).
+func PhoneTime(appKey []byte, lockEUI uint64, nonceL []byte, now time.Time) []byte {
+	t := binary.LittleEndian.AppendUint32(nil, uint32(now.Unix()))
+	mac := slp.AppMAC(appKey, lockEUI, append(append([]byte("BTM"), t...), nonceL...))
+	return append(append([]byte{PhTime}, t...), mac...)
 }
 
 func phoneProof(kph []byte, eui uint64, pub, nonceL, nonceP []byte) []byte {

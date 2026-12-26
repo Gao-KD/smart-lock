@@ -21,6 +21,7 @@ import (
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
 	"github.com/Gao-KD/smart-lock/platform/internal/fleet"
+	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 	spareID     = "5a00000000010102"
 	root        = "/iot/v1/locks/" + lockID
 	keyPath     = "/mobile/v1/key"
+	timePath    = "/mobile/v1/time"
 	packagePath = "/mobile/v1/package"
 	receiptPath = "/mobile/v1/receipts"
 	lockJSON    = `{"lock":"` + lockID + `"}`
@@ -73,6 +75,7 @@ func newAccessBench(t *testing.T, phone bool) *accessBench {
 	b := &accessBench{t: t, key: key, pub: &capPub{}}
 	b.c = New("s", layout, dispatch.New(dispatch.Config{NextID: fl.NextID}, reg, Sealer{Fleet: fl, FleetOnly: true}, b.pub), time.Minute)
 	b.c.Reg = reg
+	b.c.Store = openStore(t, fl, filepath.Join(t.TempDir(), "iot.db"))
 	b.handler, err = b.c.IoTHandler(testPartner, testOps, WeChatConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +84,27 @@ func newAccessBench(t *testing.T, phone bool) *accessBench {
 	b.req("POST", "/api/fleet/install", testOps, `{"code":"`+gw+`","building":"A","floor":2,"position":1}`, 200)
 	return b
 }
+
+func openStore(t *testing.T, fl *fleet.Fleet, path string) *store.Store {
+	st, err := store.Open(path, fl.DeriveKey("iot store"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// sent runs the queue once and returns what went to the gateways since.
+func (b *accessBench) sent() []dispatch.Item {
+	n := len(b.pub.batches)
+	b.c.iot.pump(context.Background())
+	var out []dispatch.Item
+	for _, x := range b.pub.batches[n:] {
+		out = append(out, x.Items...)
+	}
+	return out
+}
+
 func (b *accessBench) req(method, path, token, body string, status int) map[string]any {
 	b.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -98,6 +122,11 @@ func (b *accessBench) req(method, path, token, body string, status int) map[stri
 		}
 	}
 	return v
+}
+func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
 }
 func (b *accessBench) session(action string) string {
 	path, token, body := root+"/work-orders", testOps, fmt.Sprintf(`{"user_id":45,"action":"%s"}`, action)
@@ -184,25 +213,29 @@ func TestIoTCredentials(t *testing.T) {
 	const body = `{"action":"grant","kind":"card","user_id":45,"uid":"aabbccdd","valid_to":"2035-01-01T00:00:00Z"}`
 	b.req("POST", root+"/credentials", testPartner, strings.Replace(body, "2035", "2020", 1), 400)
 	first := b.req("POST", root+"/credentials", testPartner, body, 202)
-	b.req("POST", root+"/credentials", testPartner, body, 202)
+	if again := b.req("POST", root+"/credentials", testPartner, body, 202); again["job_id"] != first["job_id"] {
+		t.Fatal("second job")
+	}
 	b.req("POST", root+"/credentials", testPartner, strings.Replace(body, "45", "46", 1), 409)
-	if len(b.pub.batches) != 1 {
+	items := b.sent()
+	if len(items) != 1 || len(b.sent()) != 0 {
 		t.Fatal("duplicate publish")
 	}
-	item := b.pub.batches[0].Items[0]
+	item := items[0]
 	msg, err := slp.OpenDown(b.key, mustEUI(lockID), item.AppPayload)
-	if err != nil || msg.Cmd != slp.CmdCredAdd || float64(msg.MsgID) != first["msg_id"] {
+	if err != nil || msg.Cmd != slp.CmdCredAdd || msg.MsgID != item.MsgID {
 		t.Fatal("wrong message")
 	}
 	data := slp.SealUp(b.key, item.LockEUI, 12, &slp.AppMsg{Cmd: slp.RspResult, MsgID: item.MsgID, TLV: []slp.TLV{slp.U8(slp.TLVResult, 0)}})
 	b.c.onLockUplink(item.LockEUI, upMsg{AppPayload: data})
-	result := b.req("GET", fmt.Sprintf("/iot/v1/commands/%d", item.MsgID), testPartner, "", 200)
-	if result["result"] != "OK" || result["status"] != "executed" {
-		t.Fatal(result)
+	b.sent()
+	if j := b.req("GET", fmt.Sprintf("/iot/v1/jobs/%v", first["job_id"]), testPartner, "", 200); j["ok"] != true || j["done"] != true {
+		t.Fatal(j)
 	}
 	for kind, typ := range map[string]byte{"fingerprint": 3, "face": 4} {
 		idx := uint16(513)
-		_, raw, err := (credentialRequest{User: 45, Action: "grant", Kind: kind, Index: &idx, Until: time.Now().Add(time.Hour)}).encode(time.Now())
+		c, err := (credentialRequest{User: 45, Action: "grant", Kind: kind, Index: &idx, Until: time.Now().Add(time.Hour)}).change(time.Now())
+		_, raw := command(store.Op{Action: c.Action, Kind: c.Kind, User: c.User, Until: c.Until}, c.Value)
 		m, _ := slp.ParseApp(append(make([]byte, slp.AppHdrLen), raw...))
 		x, _ := m.U8(slp.TLVCredType)
 		val, _ := m.U16(slp.TLVCredID)
@@ -232,11 +265,32 @@ func testActualPhone(t *testing.T, phone bool) {
 		t.Fatal(err)
 	}
 	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
-	actions := []string{"activate", "open", "inspect"}
+	// answer reads the phone's result and signs the time when it asks for it.
+	answer := func(token string, v any) (signed int) {
+		for {
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var ask struct{ Sign string }
+			if json.Unmarshal(raw, &ask); ask.Sign == "" {
+				if err := json.Unmarshal(raw, v); err != nil {
+					t.Fatal(err)
+				}
+				return signed
+			}
+			signed++
+			enc.Encode(b.req("POST", timePath, token, `{"lock":"`+lockID+`","nonce":"`+ask.Sign+`"}`, 200))
+		}
+	}
+	// The clock of the lock before each step: right, lost, or a day fast.
+	fast := time.Now().Add(24 * time.Hour).Unix()
+	clocks := []any{0, nil, 0, fast, fast}
+	actions := []string{"activate", "open", "open", "open", "inspect"}
 	if !phone {
 		actions = append(actions, "sync")
 	}
-	for _, action := range append(actions, "unbind") {
+	for step, action := range append(actions, "unbind") {
 		var token string
 		if action == "sync" {
 			const grant = `{"action":"grant","user_id":45,"kind":"card","uid":"aabbccdd","valid_to":"2035-01-01T00:00:00Z"}`
@@ -266,7 +320,11 @@ func testActualPhone(t *testing.T, phone bool) {
 			}
 			body = fmt.Sprintf(`{"lock":"%s","proof":"%s"}`, lockID, proof)
 		}
-		if err := enc.Encode(b.req("POST", path, token, body, 200)); err != nil {
+		pkg := b.req("POST", path, token, body, 200)
+		if step < len(clocks) && clocks[step] != nil {
+			pkg["clock"] = clocks[step]
+		}
+		if err := enc.Encode(pkg); err != nil {
 			t.Fatal(err)
 		}
 		if action == "open" {
@@ -274,31 +332,35 @@ func testActualPhone(t *testing.T, phone bool) {
 				Verified bool
 				Code     int
 			}
-			if err := dec.Decode(&v); err != nil || !v.Verified || v.Code != 0 {
-				t.Fatalf("open: %+v %v", v, err)
+			signed, want := answer(token, &v), 0
+			if clocks[step] != nil {
+				want = 1 // only when the lock's clock is wrong
+			}
+			if !v.Verified || v.Code != 0 || signed != want {
+				t.Fatalf("open %d: %+v, time signed %d times", step, v, signed)
 			}
 			continue
 		}
 		var up []string
-		if err := dec.Decode(&up); err != nil {
-			t.Fatal(err)
-		}
+		answer(token, &up)
 		data, _ := json.Marshal(map[string]any{"lock": lockID, "relay_up": up})
 		if action == "sync" && len(b.pub.batches) != 0 {
 			t.Fatal("submitted before lock receipt")
 		}
 		result := b.req("POST", receiptPath, token, string(data), 200)
 		if action == "sync" {
-			if result["sync"] != "pending" || len(b.pub.batches) != 1 {
+			items := b.sent()
+			if result["sync"] != "pending" || len(items) != 1 {
 				t.Fatal(result)
 			}
-			item := b.pub.batches[0].Items[0]
+			item := items[0]
 			msg, err := slp.OpenDown(b.key, item.LockEUI, item.AppPayload)
 			if err != nil || msg.Cmd != slp.CmdCredAdd {
 				t.Fatal("wrong gateway sync")
 			}
 			payload := slp.SealUp(b.key, item.LockEUI, 49, &slp.AppMsg{Cmd: slp.RspResult, MsgID: item.MsgID, TLV: []slp.TLV{slp.U8(slp.TLVResult, 0)}})
 			b.c.onLockUplink(item.LockEUI, upMsg{AppPayload: payload})
+			b.sent()
 			v := b.req("POST", receiptPath, token, string(data), 200)
 			if v["sync"] != "ok" || v["completed"] != true || len(b.pub.batches) != 1 {
 				t.Fatal(v)
@@ -360,6 +422,13 @@ func TestIoTFieldAndRoles(t *testing.T) {
 	b.req("POST", root+"/tickets", testPartner, ticket("student", "status"), 403)
 	status := b.redeem(root+"/tickets", testPartner, ticket("warden", "status"))["session"].(string)
 	b.req("POST", "/mobile/v1/status", status, lockJSON, 200)
+	const nonce = `","nonce":"0001020304050607"}`
+	b.req("POST", timePath, status, `{"lock":"`+lockID+nonce, 403) // looks only, never at the door
+	b.req("POST", timePath, "", `{"lock":"`+lockID+nonce, 401)
+	resident := b.session("open")
+	b.req("POST", timePath, resident, `{"lock":"5a00000000010103`+nonce, 403)
+	b.req("POST", timePath, resident, lockJSON, 400)
+	b.req("POST", timePath, resident, `{"lock":"`+lockID+nonce, 200)
 	b.req("POST", keyPath, status, lockJSON, 403)
 	b.req("POST", packagePath, status, lockJSON, 403)
 	token := b.session("inspect")
