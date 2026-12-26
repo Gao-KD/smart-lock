@@ -1,7 +1,7 @@
 <view class="screen">
-  <view wx:if="{{!user && !action}}" class="welcome">
+  <view wx:if="{{!user && !action && !staff}}" class="welcome">
     <view class="hero">
-      <view class="kicker">{{campusLogin ? '校园门禁' : '台架联调'}}</view>
+      <view class="kicker">校园门禁</view>
       <view class="heading">{{binding ? '核验身份' : '我的门禁'}}</view>
       <view class="hero-sub">{{binding ? '首次登录' : '手机蓝牙 · 近场通行'}}</view>
       <view class="door" aria-hidden="true"><view class="reader"></view></view>
@@ -24,11 +24,20 @@
       </block>
       <block wx:else>
         <view class="name">领取临时授权</view>
-        <view class="desc">仅供联调，扫描后台签发的一次性授权码，无需扫描锁身标签。</view>
+        <view class="desc">请扫描管理员出示的一次性授权码，无需扫描锁身标签。</view>
       </block>
-      <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="login">{{busy ? '正在连接' : binding ? '已绑定，重新登录' : campusLogin ? '微信登录' : '扫描授权码'}}</button>
+      <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="{{campusLogin ? 'login' : 'scan'}}">{{busy ? '正在连接' : binding ? '已绑定，重新登录' : campusLogin ? '微信登录' : '扫描授权码'}}</button>
       <button class="text" wx:if="{{binding}}" disabled="{{busy}}" bindtap="logout">返回登录页</button>
     </view>
+    <view wx:if="{{configured && !binding}}">
+      <button class="text" wx:if="{{campusLogin}}" disabled="{{busy}}" bindtap="scan">扫描临时授权码</button>
+      <button class="text" disabled="{{busy}}" bindtap="openStaff">我是安装维修人员</button>
+    </view>
+  </view>
+
+  <view wx:elif="{{!action && staff}}" class="panel">
+    <view class="name">本次工单已结束</view>
+    <button class="main" bindtap="back">返回安装维修</button>
   </view>
 
   <block wx:elif="{{!action}}">
@@ -81,9 +90,9 @@
       <view wx:elif="{{pending}}" class="instruction">回执待确认。请保持此页面打开，无需重新操作门锁。</view>
       <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
       <button wx:if="{{!done}}" class="main {{action === 'open' ? 'open' : ''}} {{!pending && (action === 'unbind' || replacement) ? 'danger' : ''}}" disabled="{{busy}}" loading="{{busy}}" bindtap="operate">{{busy ? '处理中' : pending ? (action === 'sync' ? '查询补发进度' : '重传回执') : button}}</button>
-      <button wx:else class="main" disabled="{{busy}}" bindtap="back">{{user ? '返回我的门禁' : '返回首页'}}</button>
+      <button wx:else class="main" disabled="{{busy}}" bindtap="back">{{staff ? '返回安装维修' : user ? '返回我的门禁' : '返回首页'}}</button>
     </view>
-    <button class="text" wx:if="{{!done}}" disabled="{{busy}}" bindtap="back">{{pending ? '已人工核对，结束处理' : user ? '返回授权列表' : '清除本机授权'}}</button>
+    <button class="text" wx:if="{{!done}}" disabled="{{busy}}" bindtap="back">{{pending ? '已人工核对，结束处理' : staff ? '返回安装维修' : user ? '返回授权列表' : '清除本机授权'}}</button>
     <button class="text" wx:if="{{user && !pending}}" disabled="{{busy}}" bindtap="logout">退出登录</button>
   </block>
 

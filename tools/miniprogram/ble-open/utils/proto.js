@@ -9,6 +9,8 @@ const PHONE_TX = '5A1B0005-8F2C-4B6E-9D3A-6C0E5B7A1F00'; // lock -> phone, notif
 const PH_CHALLENGE = 0x01;
 const PH_OPEN = 0x02;
 const PH_RESULT = 0x03;
+const PH_TIME = 0x0d;
+const PH_TIME_RSP = 0x0e;
 const ADV_FLAG_PHONE = 0x20;
 
 // lock-protocol.md 20.3
@@ -135,7 +137,7 @@ function parsePub(pub) {
 }
 
 module.exports = {
-  SERVICE, PHONE_RX, PHONE_TX, PH_CHALLENGE, PH_RESULT, RESULTS,
+  SERVICE, PHONE_RX, PHONE_TX, PH_CHALLENGE, PH_RESULT, PH_TIME, PH_TIME_RSP, RESULTS,
   hexToBytes, bytesToHex, appMac, phoneOpen, maintAuth, resultMac,
   parseChallenge, checkResult, parseAdv, parsePub, euiToLE,
 };

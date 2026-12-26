@@ -4,37 +4,65 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
+
+// WeChat login. It only answers "which user number is this phone". What the
+// person may open comes from the permissions somebody else stored for that
+// number, never from the phone or from being logged in.
+//
+// A new account proves nothing about its owner, so the first login shows a
+// short code. An operator checks the person and binds the code to a number.
 
 type WeChatConfig struct {
 	AppID, Secret string
-	transport     http.RoundTripper // test double, never set by the caller's request
+	transport     http.RoundTripper // replaced by tests
 }
 
-type identityBinding struct {
-	Identity [32]byte
-	BoundAt  time.Time
-}
-type bindingChallenge struct {
+type bindingCode struct {
 	identity [32]byte
 	until    time.Time
 }
+
 type account struct {
 	user  uint32
 	until time.Time
 }
 
-// The URL contains the app secret. Never log a request, response, or the
-// underlying transport error, and never follow a redirect to another host.
+const (
+	accountTTL  = 12 * time.Hour
+	bindingTTL  = 5 * time.Minute
+	maxBindings = 10000 // codes shown and not used yet
+)
+
+func (wx WeChatConfig) check(st *store.Store) error {
+	if (wx.AppID == "") != (wx.Secret == "") || strings.TrimSpace(wx.AppID) != wx.AppID || strings.TrimSpace(wx.Secret) != wx.Secret {
+		return errors.New("set both SL_WX_APPID and SL_WX_SECRET, without spaces")
+	}
+	if wx.AppID == "" {
+		return nil
+	}
+	bs, err := st.Bindings()
+	for _, b := range bs {
+		if b.AppID != wx.AppID {
+			return fmt.Errorf("SL_WX_APPID differs from the one user %d was bound with; the same person has another identity there", b.User)
+		}
+	}
+	return err
+}
+
+// identify trades the login code for the person's identity. The URL contains
+// the app secret: never log it or the transport error, never follow redirects.
 func (wx WeChatConfig) identify(ctx context.Context, code string) ([32]byte, int) {
 	q := url.Values{"appid": {wx.AppID}, "secret": {wx.Secret}, "js_code": {code}, "grant_type": {"authorization_code"}}
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.weixin.qq.com/sns/jscode2session?"+q.Encode(), nil)
@@ -44,6 +72,7 @@ func (wx WeChatConfig) identify(ctx context.Context, code string) ([32]byte, int
 	client := http.Client{Timeout: 6 * time.Second, Transport: wx.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
+		log.Print("wechat: api.weixin.qq.com does not answer")
 		return [32]byte{}, 503
 	}
 	defer resp.Body.Close()
@@ -52,39 +81,30 @@ func (wx WeChatConfig) identify(ctx context.Context, code string) ([32]byte, int
 		Error  int    `json:"errcode"`
 	}
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&result) != nil {
+		log.Printf("wechat: unexpected answer, status %d", resp.StatusCode)
 		return [32]byte{}, 503
 	}
-	if result.Error == 40029 || result.Error == 40163 {
+	switch {
+	case result.Error == 40029 || result.Error == 40163: // invalid or used code
 		return [32]byte{}, 401
-	}
-	if result.Error != 0 || result.OpenID == "" {
+	case result.Error == 45011:
+		return [32]byte{}, 429
+	case result.Error != 0 || result.OpenID == "":
+		log.Printf("wechat: login refused, errcode %d", result.Error) // 40013, 40125: AppID or secret wrong
 		return [32]byte{}, 503
 	}
 	return tokenHash(wx.AppID + "\x00" + result.OpenID), 200
 }
 
-func (a *iotAPI) gcAccounts(now time.Time) {
-	for k, p := range a.challenges {
-		if !now.Before(p.until) {
-			delete(a.challenges, k)
-		}
-	}
-	for k, acc := range a.accounts {
-		if !now.Before(acc.until) {
-			delete(a.accounts, k)
-		}
-	}
-}
-
 func (a *iotAPI) login(w http.ResponseWriter, r *http.Request) {
-	if a.wx.AppID == "" {
-		http.Error(w, "WeChat login not configured", 503)
-		return
-	}
 	var b struct {
 		Code string `json:"code"`
 	}
 	if !strictBody(w, r, &b) {
+		return
+	}
+	if a.wx.AppID == "" {
+		http.Error(w, "WeChat login not configured", 501)
 		return
 	}
 	if b.Code == "" || len(b.Code) > 256 || strings.TrimSpace(b.Code) != b.Code {
@@ -107,180 +127,99 @@ func (a *iotAPI) login(w http.ResponseWriter, r *http.Request) {
 	defer a.mu.Unlock()
 	now := time.Now().UTC()
 	a.gc(now)
-	for user, binding := range a.data.Bindings {
-		if binding.Identity == identity {
-			token := rand.Text()
-			acc := account{user: user, until: now.Add(12 * time.Hour)}
-			a.accounts[tokenHash(token)] = acc
-			writeJSON(w, 200, map[string]any{"account": token, "user_id": user, "valid_to": acc.until})
-			return
-		}
+	// Under a.mu, as is unbind: no login slips in while a binding is removed.
+	user, err := a.st.BoundUser(identity[:])
+	if err != nil {
+		reply(w, nil, err)
+		return
 	}
-	// Issuing a new binding code invalidates any earlier one. The phone
-	// never supplies a school user ID, even during initial enrollment.
-	for k, c := range a.challenges {
+	if user != 0 {
+		token := rand.Text()
+		acc := account{user: user, until: now.Add(accountTTL)}
+		a.accounts[tokenHash(token)] = acc
+		writeJSON(w, 200, map[string]any{"account": token, "user_id": user, "valid_to": acc.until})
+		return
+	}
+	for k, c := range a.codes { // a new code replaces the earlier one
 		if c.identity == identity {
-			delete(a.challenges, k)
+			delete(a.codes, k)
 		}
 	}
-	if len(a.challenges) >= 10000 {
+	if len(a.codes) >= maxBindings {
 		http.Error(w, "too many pending bindings", 429)
 		return
 	}
 	code := rand.Text()[:12]
-	expires := now.Add(5 * time.Minute)
-	a.challenges[tokenHash(code)] = bindingChallenge{identity: identity, until: expires}
-	writeJSON(w, 200, map[string]any{"binding_code": code, "expires_at": expires})
+	until := now.Add(bindingTTL)
+	a.codes[tokenHash(code)] = bindingCode{identity, until}
+	writeJSON(w, 200, map[string]any{"binding_code": code, "expires_at": until})
 }
 
-func (a *iotAPI) bindings(w http.ResponseWriter, r *http.Request) {
+func (a *iotAPI) bindingList(w http.ResponseWriter, _ *http.Request) {
+	type row struct {
+		User    uint32    `json:"user_id"`
+		BoundAt time.Time `json:"bound_at"`
+		BoundBy string    `json:"bound_by"`
+	}
+	bs, err := a.st.Bindings()
+	rows := []row{}
+	for _, b := range bs {
+		rows = append(rows, row{b.User, b.BoundAt, b.BoundBy})
+	}
+	reply(w, map[string]any{"wechat_enabled": a.wx.AppID != "", "bindings": rows}, err)
+}
+
+func (a *iotAPI) bind(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		User uint32 `json:"user_id"`
 		Code string `json:"binding_code"`
 	}
-	if r.Method == "POST" && !strictBody(w, r, &b) {
+	if !strictBody(w, r, &b) {
 		return
 	}
+	note(r, fmt.Sprintf("user %d", b.User))
+	key := tokenHash(strings.ToUpper(strings.TrimSpace(b.Code)))
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	now := time.Now().UTC()
-	switch r.Method {
-	case "GET":
-		users := slices.Sorted(maps.Keys(a.data.Bindings))
-		rows := make([]map[string]any, 0, len(users))
-		for _, u := range users {
-			rows = append(rows, map[string]any{"user_id": u, "bound_at": a.data.Bindings[u].BoundAt})
-		}
-		writeJSON(w, 200, map[string]any{"bindings": rows, "wechat_enabled": a.wx.AppID != ""})
-	case "POST":
-		key := tokenHash(strings.ToUpper(strings.TrimSpace(b.Code)))
-		challenge, ok := a.challenges[key]
-		if b.User == 0 || !ok || !now.Before(challenge.until) {
-			http.Error(w, "invalid or expired binding code", 400)
-			return
-		}
-		if _, exists := a.data.Bindings[b.User]; exists {
-			http.Error(w, "user already bound", 409)
-			return
-		}
-		for _, row := range a.data.Bindings {
-			if row.Identity == challenge.identity {
-				http.Error(w, "WeChat already bound", 409)
-				return
-			}
-		}
-		next := a.data
-		next.Bindings = maps.Clone(next.Bindings)
-		next.Bindings[b.User] = identityBinding{Identity: challenge.identity, BoundAt: now}
-		if !a.commit(w, next) {
-			return
-		}
-		delete(a.challenges, key)
-		log.Printf("iot WeChat bound user=%d", b.User)
+	c, ok := a.codes[key]
+	if b.User == 0 || !ok || !time.Now().Before(c.until) {
+		http.Error(w, "invalid or expired binding code", 400)
+		return
+	}
+	err := a.st.Bind(store.Binding{User: b.User, AppID: a.wx.AppID, Identity: c.identity[:], BoundBy: caller(r).Name})
+	switch {
+	case errors.Is(err, store.ErrBound):
+		http.Error(w, err.Error(), 409)
+	case err != nil:
+		reply(w, nil, err)
+	default:
+		delete(a.codes, key)
 		writeJSON(w, 201, map[string]any{"user_id": b.User})
-	case "DELETE":
-		id, err := strconv.ParseUint(r.PathValue("user"), 10, 32)
-		user := uint32(id)
-		if err != nil || user == 0 {
-			http.Error(w, "invalid user", 400)
-			return
-		}
-		if _, ok := a.data.Bindings[user]; !ok {
-			http.NotFound(w, r)
-			return
-		}
-		next := a.data
-		next.Bindings = maps.Clone(next.Bindings)
-		delete(next.Bindings, user)
-		if !a.commit(w, next) {
-			return
-		}
-		for k, acc := range a.accounts {
-			if acc.user == user {
-				delete(a.accounts, k)
-			}
-		}
-		for k, p := range a.sessions {
-			if p.user == user {
-				delete(a.sessions, k)
-			}
-		}
-		log.Printf("iot WeChat unbound user=%d", user)
-		w.WriteHeader(204)
 	}
 }
 
-func (a *iotAPI) accountAction(w http.ResponseWriter, r *http.Request) {
-	var id string
-	if r.URL.Path == "/mobile/v1/select" {
-		var b struct {
-			ID string `json:"id"`
-		}
-		if !strictBody(w, r, &b) {
-			return
-		}
-		id = b.ID
-	} else if !strictBody(w, r, &struct{}{}) {
+// unbind logs the person out everywhere. Their permissions stay: whether they
+// may still open the door is another question than which phone they use.
+func (a *iotAPI) unbind(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(r.PathValue("user"), 10, 32)
+	if err != nil || id == 0 {
+		http.Error(w, "invalid user", 400)
 		return
 	}
-	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	k := tokenHash(raw)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	now := time.Now().UTC()
-	a.gc(now)
-	acc, found := a.accounts[k]
-	if !ok || !found || !now.Before(acc.until) {
-		http.Error(w, "account expired", 401)
-		return
-	}
-	switch r.URL.Path {
-	case "/mobile/v1/logout":
-		delete(a.accounts, k)
-		for key, p := range a.sessions {
-			if p.account == k {
-				delete(a.sessions, key)
+	found, err := a.st.Unbind(uint32(id))
+	switch {
+	case err != nil:
+		reply(w, nil, err)
+	case !found:
+		http.NotFound(w, r)
+	default:
+		for k, acc := range a.accounts {
+			if acc.user == uint32(id) {
+				a.dropAccount(k)
 			}
 		}
 		w.WriteHeader(204)
-	case "/mobile/v1/grants":
-		writeJSON(w, 200, map[string]any{"grants": a.grantList(acc.user, true, now)})
-	case "/mobile/v1/select":
-		g, exists := a.data.Grants[id]
-		if !exists || g.Spec.User != acc.user || g.state(a.fl, now) != "active" {
-			http.Error(w, "grant unavailable", 409)
-			return
-		}
-		p := g.permission()
-		if p.action == "sync" {
-			if _, err := p.syncRequests(now); err != nil {
-				http.Error(w, "sync list expired", 409)
-				return
-			}
-		}
-		for key, old := range a.sessions {
-			if old.grantID != id {
-				continue
-			}
-			if old.role == "technician" && len(old.pending) > 0 && now.Before(old.deadline) {
-				http.Error(w, "upload pending receipts first", 409)
-				return
-			}
-			if old.role == "technician" || old.account == k {
-				delete(a.sessions, key)
-			}
-		}
-		p.grantID, p.account = id, k
-		if limits, ok := accessLimits[p.role]; ok && p.until.After(now.Add(limits.session)) {
-			p.until = now.Add(limits.session)
-		}
-		if p.until.After(acc.until) {
-			p.until = acc.until
-		}
-		token := rand.Text()
-		a.sessions[tokenHash(token)] = p
-		out := p.info()
-		out["session"] = token
-		writeJSON(w, 200, out)
 	}
 }

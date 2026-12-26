@@ -1,5 +1,5 @@
 {
-  "pages": ["pages/access/access"],
+  "pages": ["pages/access/access", "pages/staff/staff"],
   "window": {
     "navigationBarTitleText": "校园门禁",
     "navigationBarBackgroundColor": "#ffffff",

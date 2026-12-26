@@ -1,45 +1,13 @@
-const { origin, campusLogin } = require('../../config');
+const { campusLogin } = require('../../config');
+const { configured, post } = require('../../utils/api');
+const field = require('../../utils/field');
 const ble = require('../../utils/ble');
 const proto = require('../../utils/proto');
 
 const titles = { open: '蓝牙开门', status: '查看门锁状态', inspect: '校时与巡检', sync: '网关补发凭证',
   activate: '激活主板', unbind: '清除数据并解绑', replace: '更换主板' };
 const roles = { student: '学生', user: '普通用户', teacher: '老师', warden: '宿管', technician: '维修人员' };
-const configured = /^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin);
 const eui = /^[a-f0-9]{16}$/;
-
-function requestError(path, code) {
-  let message = '当前授权无法执行此操作，请联系管理员';
-  if (code === 401) {
-    if (path === 'login') message = '微信授权已失效，请重新登录';
-    else if (path === 'exchange') message = '授权码已使用或失效，请重新领取';
-    else if (path === 'select' || path === 'grants') message = '登录已失效，请重新登录';
-    else message = '授权已到期或设备已变更，请核对最新授权';
-  } else if (code === 409 || code === 404) {
-    if (path === 'select') message = '授权有变化或工单正在处理，请刷新列表后再试';
-    else if (path === 'prepare') message = '备件未通过核验，请核对工单并重新按键搜索';
-    else message = '核验未通过或已有指令待确认，请联系管理员核对工单';
-  } else if (code === 429) message = '请求太频繁，请稍后重试';
-  else if (code >= 500) message = '门禁服务暂时不可用，请稍后再试或联系管理员';
-  else if (!code) message = '无法连接门禁服务，请检查校园网';
-  return Object.assign(new Error(message), { path, code });
-}
-
-function post(path, data, bearer) {
-  return new Promise((resolve, reject) => {
-    if (!configured) return reject(new Error('请先配置学校的 HTTPS 服务地址'));
-    wx.request({
-      url: origin + '/mobile/v1/' + path, method: 'POST', data, timeout: 8000,
-      header: bearer ? { Authorization: 'Bearer ' + bearer } : {},
-      success: ({ statusCode, data: body }) => {
-        if (statusCode === 204 && path === 'logout') resolve();
-        else if (statusCode === 200 && body && typeof body === 'object') resolve(body);
-        else reject(requestError(path, statusCode));
-      },
-      fail: () => reject(requestError(path, 0)),
-    });
-  });
-}
 
 function wxCode() {
   return new Promise((resolve, reject) => wx.login({
@@ -48,28 +16,36 @@ function wxCode() {
   }));
 }
 
-function labTicket() {
+function scanTicket() {
   return new Promise((resolve, reject) => wx.scanCode({
     onlyFromCamera: true, success: res => resolve(res.result.trim()),
     fail: () => reject(new Error('未完成授权扫码')),
   }));
 }
 
-function confirm(title, content, confirmText, danger) {
+function confirm(title, content, confirmText, danger, cancelText = '取消') {
   return new Promise((resolve, reject) => wx.showModal({
-    title, content, confirmText, confirmColor: danger ? '#b13627' : '#096c59',
+    title, content, confirmText, cancelText, confirmColor: danger ? '#b13627' : '#096c59',
     success: res => resolve(res.confirm), fail: () => reject(new Error('未确认操作')),
   }));
 }
 
-function serviceView(action, prepared) {
+// Asked after the board beeped, so the answer is about a real door.
+function confirmBoard(room, id, danger) {
+  return confirm('是这把锁响了吗？', room + ' · 主板尾号 ' + id.slice(-8) + (danger
+    ? '。确认后将清除凭证、记录、配置和绑定，旧板会恢复体验模式。请确认旧锁已停用。'
+    : '。目标门锁会响一声并亮绿灯。不是这把就点“不是”。'), danger ? '确认清除' : '是这把', danger, '不是');
+}
+
+function serviceView(action, prepared, dead) {
   if (action === 'open') return ['开门', '打开手机蓝牙，靠近这扇门并轻触门锁键盘。'];
   if (action === 'status') return ['查询状态', '读取平台最近收到的状态，不会开门。'];
-  if (action === 'replace' && !prepared) return ['搜索新主板', '给新板通电并短按它的设置键。旧板暂不操作。'];
+  if (action === 'replace' && dead) return ['按设置键找新主板', '装上新主板并通电，短按室内设置键。确认后房间立即转到新主板，旧主板停用。'];
+  if (action === 'replace' && !prepared) return ['按设置键找新主板', '先给新主板通电，短按它的设置键。旧锁暂不操作。'];
   if (action === 'replace') return ['核验并解绑旧板', '请先停用旧锁，再短按旧板的室内设置键。'];
-  if (action === 'activate') return ['搜索并激活', '安装好主板后，短按室内设置键再搜索。'];
-  if (action === 'unbind') return ['搜索并解绑', '确保旧锁停用并有人看管，再短按室内设置键。'];
-  return ['搜索现场主板', '核对房间并短按室内设置键，保持手机靠近门锁。'];
+  if (action === 'activate') return ['找锁并激活', '安装好主板后，短按室内设置键，再点按钮。'];
+  if (action === 'unbind') return ['找锁并解绑', '确保旧锁停用并有人看管，短按室内设置键，再点按钮。'];
+  return ['按设置键找锁', '短按这扇门的室内设置键，再点按钮，保持手机靠近门锁。'];
 }
 
 // Go may emit more than three fractional digits. Older JSCore expects milliseconds.
@@ -101,10 +77,25 @@ function grantView(info) {
 const blank = { action: '', lock: '', room: '', title: '', roleName: '', mode: '', replacement: '',
   expiry: '', validTo: '', pending: false, done: false, status: '', error: false, button: '', hint: '' };
 const pageSize = 30;
+const PROVEN_MS = 100000; // the platform accepts a fresh proof for two minutes
 const signedOut = { user: 0, binding: '', bindingExpiry: '', grants: [], loaded: false, query: '', remaining: 0 };
 
 Page({
-  data: Object.assign({ busy: false, configured, campusLogin }, blank, signedOut),
+  data: Object.assign({ busy: false, configured, campusLogin, staff: false }, blank, signedOut),
+  onLoad() {
+    // A work order that a staff member opened with their own key.
+    const app = getApp();
+    const order = app.order;
+    app.order = null;
+    if (!order) return;
+    this.setData({ staff: true });
+    this.session = order.session;
+    this.show(order);
+    if (order.proven) {
+      this.provenUntil = Date.now() + PROVEN_MS;
+      this.proceed();
+    }
+  },
   onShow() {
     this.hidden = false;
     if (!this.data.busy) this.checkExpiry();
@@ -123,6 +114,8 @@ Page({
   forgetDoor() {
     this.session = this.key = this.receipts = this.preparation = null;
     this.spares = [];
+    this.anySpare = this.dead = false;
+    this.provenUntil = 0;
     this.expires = this.scopeUntil = 0;
   },
   forgetAccount() {
@@ -181,8 +174,8 @@ Page({
     try { await task(); }
     catch (error) {
       if (this.closed) return;
-      if (error.code === 401 && this.account && ['select', 'grants'].includes(error.path)) this.reset();
-      else if (error.code === 401 && this.session && !this.data.pending) {
+      if (error.status === 401 && this.account && /(select|grants)$/.test(error.path)) this.reset();
+      else if (error.status === 401 && this.session && !this.data.pending) {
         this.forgetDoor();
         this.setData(Object.assign({}, blank));
       }
@@ -194,14 +187,18 @@ Page({
       }
     }
   },
+  openStaff() { wx.navigateTo({ url: '/pages/staff/staff' }); },
+  // A one-time code shown by the administrator, for people without a binding.
+  scan() {
+    return this.run(async () => {
+      const ticket = await scanTicket();
+      if (!/^[A-Z2-7]{26,64}$/.test(ticket)) throw new Error('请使用后台签发的一次性授权');
+      await this.enter(await post('exchange', { ticket }));
+    });
+  },
   login() {
     return this.run(async () => {
       if (!configured) throw new Error('请先配置学校的 HTTPS 服务地址');
-      if (!campusLogin) {
-        const ticket = await labTicket();
-        if (!/^[A-Z2-7]{26,64}$/.test(ticket)) throw new Error('请使用后台签发的一次性授权');
-        return this.enter(await post('exchange', { ticket }));
-      }
       const code = await wxCode();
       if (this.closed) return;
       const info = await post('login', { code });
@@ -272,12 +269,14 @@ Page({
     const row = grantView(info);
     if (row.until <= Date.now()) throw new Error('操作授权已到期，请重新领取');
     this.spares = info.spares || [];
-    if (row.action === 'replace' && (!Array.isArray(this.spares) || !this.spares.length ||
-        this.spares.some(id => !eui.test(id)) || (info.prepared && !this.spares.includes(info.prepared)))) {
+    this.anySpare = info.any_spare === true;
+    this.dead = info.old_dead === true;
+    if (row.action === 'replace' && (!Array.isArray(this.spares) || (!this.anySpare && !this.spares.length) ||
+        this.spares.some(id => !eui.test(id)) || (info.prepared && !eui.test(info.prepared)))) {
       throw new Error('备件信息有误，请核对工单');
     }
     this.scopeUntil = row.until;
-    const [button, hint] = serviceView(row.action, info.prepared);
+    const [button, hint] = serviceView(row.action, info.prepared, this.dead);
     this.setData(Object.assign({}, blank, {
       action: row.action, title: row.title, roleName: row.roleName, lock: row.lock, room: row.room,
       mode: info.phone_only ? '仅手机' : '网关联网', validTo: row.validTo, replacement: info.prepared || '', button, hint,
@@ -291,6 +290,7 @@ Page({
         return;
       }
       this.forgetDoor();
+      if (this.data.staff) { wx.navigateBack(); return; }
       this.setData(Object.assign({}, blank));
       ble.closeAdapter();
       if (this.account && reload) await this.loadGrants(false);
@@ -304,7 +304,7 @@ Page({
       if (!token) return;
       try { await post('logout', {}, token); }
       catch (e) {
-        if (e.code !== 401) throw new Error('已清除本机授权，未能确认平台退出，请检查校园网');
+        if (e.status !== 401) throw new Error('已清除本机授权，未能确认平台退出，请检查校园网');
       }
     });
   },
@@ -324,6 +324,7 @@ Page({
     this.setData({ expiry: localTime(expires, true) });
     return key;
   },
+  signTime(nonce) { return post('time', { lock: this.data.lock, nonce }, this.session); },
   requireForeground() {
     if (this.closed || this.hidden || this.interrupted) throw new Error('页面已离开，请回到门前重新操作');
     if (Date.now() >= this.scopeUntil) throw new Error('授权已到期，请重新领取');
@@ -352,7 +353,7 @@ Page({
         this.requireForeground();
         if (Date.now() >= this.expires) throw new Error('钥匙已到期，请联网重试');
         progress('正在验证钥匙');
-        const result = await ble.openDoor(device, key, () => {});
+        const result = await ble.openDoor(device, key, progress, nonce => this.signTime(nonce));
         if (!result.verified) throw new Error('未能核实开门结果，请先检查门锁状态');
         if (result.code !== 0) throw new Error(result.text || result.name);
         progress('开门成功');
@@ -360,49 +361,62 @@ Page({
       }
       const spare = action === 'replace' && !this.data.replacement;
       if (spare && this.preparation) return this.prepare();
-      progress('正在搜索工单范围内的主板');
-      const device = await ble.findServiceBoard(spare ? this.spares : [lock]);
-      this.requireForeground();
-      const danger = !spare && ['replace', 'unbind'].includes(action);
-      const accepted = await confirm(danger ? '已拆下或停用旧锁？' : '确认现场主板',
-        this.data.room + ' · 主板尾号 ' + device.eui.slice(-8) + (danger
-          ? '。将清除凭证、记录、配置和绑定，旧板会恢复体验模式。请确认旧锁已隔离。'
-          : '。请确认刚才按下了这扇门内侧的设置键。'),
-        danger ? '确认清除' : '核验主板', danger);
-      if (!accepted) return progress('已取消，未发送指令');
-      this.requireForeground();
-      const challenge = await post('field', { lock: device.eui }, this.session);
-      if (challenge.lock !== device.eui) throw new Error('现场设备不匹配');
-      this.requireForeground();
-      progress('正在核验主板身份');
-      const proof = await ble.prove(device, challenge, () => {});
-      this.requireForeground();
-      if (spare) {
-        this.preparation = { lock: device.eui, proof };
-        return this.prepare();
-      }
-      const pkg = await post('package', { lock, proof }, this.session);
-      if (pkg.lock !== lock) throw new Error('工单设备不符');
-      this.requireForeground();
-      progress('主板已核验，等待重新连接');
-      const confirmed = await ble.findLock(lock, 10000, () => {});
-      if (!confirmed || !confirmed.small) throw new Error('连接中断，请核对工单后重试');
-      this.requireForeground();
-      let receipts;
-      try { receipts = await ble.maintain(confirmed, pkg, progress); }
-      catch (error) {
-        // A write may have succeeded before the connection dropped. The
-        // same page must never invite a blind retry of a reset or activation.
-        if (!this.closed && ['activate', 'replace', 'unbind'].includes(action)) {
-          this.setData({ done: true });
-          throw new Error('操作结果未确认，请勿重复下发。请联系管理员核对现场和平台记录。');
+      let proof = '';
+      if (spare || !(this.provenUntil > Date.now())) {
+        const danger = !spare && ['replace', 'unbind'].includes(action);
+        progress('正在找刚按过设置键的门锁');
+        const devices = (await ble.findPressed()).filter(d => spare
+          ? d.eui !== lock && (this.anySpare || this.spares.includes(d.eui)) : d.eui === lock);
+        this.requireForeground();
+        const picked = await field.pick(devices, {
+          progress, stopped: () => this.closed || this.hidden || this.interrupted,
+          challenge: id => post('field', { lock: id }, this.session),
+          prove: (device, challenge) => ble.prove(device, challenge, () => {}),
+          confirm: id => confirmBoard(this.data.room, id, danger),
+        });
+        this.requireForeground();
+        proof = picked.proof;
+        if (spare) {
+          this.preparation = { lock: picked.eui, proof };
+          return this.prepare();
         }
-        throw error;
       }
-      if (this.closed) return;
-      this.receipts = receipts;
-      this.setData({ pending: true });
-      await this.upload();
+      await this.service(proof);
+    });
+  },
+  // Fetches the signed package and runs it on the board.
+  async service(proof = '') {
+    const { action, lock } = this.data;
+    const progress = status => { if (!this.closed) this.setData({ status }); };
+    const pkg = await post('package', { lock, proof }, this.session);
+    this.provenUntil = 0; // the platform accepts it once
+    if (pkg.lock !== lock) throw new Error('工单设备不符');
+    this.requireForeground();
+    progress('主板已核验，等待重新连接');
+    const device = await ble.findLock(lock, 10000, () => {});
+    if (!device || !device.small) throw new Error('连接中断，请两分钟后重试');
+    this.requireForeground();
+    let receipts;
+    try { receipts = await ble.maintain(device, pkg, progress, nonce => this.signTime(nonce)); }
+    catch (error) {
+      // A write may have succeeded before the connection dropped. The
+      // same page must never invite a blind retry of a reset or activation.
+      if (!this.closed && ['activate', 'replace', 'unbind'].includes(action)) {
+        this.setData({ done: true });
+        throw new Error('操作结果未确认，请勿重复下发。请联系管理员核对现场和平台记录。');
+      }
+      throw error;
+    }
+    if (this.closed) return;
+    this.receipts = receipts;
+    this.setData({ pending: true });
+    await this.upload();
+  },
+  // The board proved itself a moment ago: go on without a second press.
+  proceed() {
+    return this.run(() => {
+      this.interrupted = false;
+      return this.service();
     });
   },
   async prepare() {
@@ -410,15 +424,23 @@ Page({
     try { res = await post('prepare', this.preparation, this.session); }
     catch (error) {
       // A lost HTTP response can be retried with exactly the same proof.
-      if (error.code && error.code < 500) {
+      if (error.status && error.status < 500) {
         this.preparation = null;
-        this.setData({ button: '搜索新主板' });
+        this.setData({ button: '按设置键找新主板' });
       } else if (!this.closed) this.setData({ button: '重新确认备件' });
       throw error;
     }
     if (this.closed) return;
     if (res.prepared !== this.preparation.lock) throw new Error('备件确认失败');
     this.preparation = null;
+    if (res.next) {
+      // Dead old board: the room already belongs to the new one.
+      this.show(res.next);
+      this.provenUntil = Date.now() + PROVEN_MS;
+      if (res.next.phone_only) return this.service();
+      this.setData({ status: '房间已转到新主板，附近网关会自动完成绑定。没有网关时再点按钮激活' });
+      return;
+    }
     const [button, hint] = serviceView('replace', true);
     this.setData({ replacement: res.prepared, button, hint, status: '新板已核验，旧板尚未解绑' });
   },

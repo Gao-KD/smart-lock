@@ -14,7 +14,7 @@ import (
 // No K_app or generic command authorisation crosses the mobile interface.
 func (p *permission) issue(fl *fleet.Fleet, key []byte, now time.Time) (maintPackage, error) {
 	var flags uint8
-	deadline := now.Add(accessLimits[p.role].key)
+	deadline := now.Add(p.keyTTL)
 	if p.action != "open" {
 		flags = ble.TokenFMaint
 		deadline = now.Add(2 * time.Minute)

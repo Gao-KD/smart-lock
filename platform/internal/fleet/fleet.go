@@ -12,7 +12,9 @@ package fleet
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,6 +46,9 @@ const (
 	StateAssigned   State = "assigned"
 	StateBinding    State = "binding"
 	StateBound      State = "bound"
+	// A main board taken out without the confirmed wipe (it was dead). It
+	// still holds its last credentials and must be wiped before reuse.
+	StateRetired State = "retired"
 )
 
 // Device is one registry entry. Secrets are never in it in clear.
@@ -78,6 +83,12 @@ type Device struct {
 	PrevBackup  string   `json:"prev_backup,omitempty"`
 	BindMsgs    []uint32 `json:"bind_msgs,omitempty"`
 	BindDone    []uint32 `json:"bind_done,omitempty"`
+
+	// Main board replacement. The label on an old housing keeps pointing at
+	// the old board; ReplacedBy leads from there to the one now in the door.
+	ReplacedBy   string    `json:"replaced_by,omitempty"`
+	RetiredAt    time.Time `json:"retired_at,omitzero"`
+	RetireReason string    `json:"retire_reason,omitempty"`
 
 	HeldFor     string    `json:"held_for,omitempty"`
 	HeldUntil   time.Time `json:"held_until,omitzero"`
@@ -219,6 +230,13 @@ func LoadOrCreateKEK(path string) ([]byte, error) {
 	return k, nil
 }
 
+// DeriveKey derives a key for another store of this data directory.
+func (f *Fleet) DeriveKey(label string) []byte {
+	h := hmac.New(sha256.New, f.cfg.KEK)
+	h.Write([]byte("smart-lock/" + label))
+	return h.Sum(nil)
+}
+
 func (f *Fleet) aead() cipher.AEAD {
 	b, _ := aes.NewCipher(f.cfg.KEK)
 	g, _ := cipher.NewGCM(b)
@@ -271,51 +289,7 @@ func (f *Fleet) save() error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(f.cfg.Path, b)
-}
-
-// LoadAccess and SaveAccess keep school identity bindings and authorisations
-// separate from the factory registry. The KEK never leaves the fleet package.
-func (f *Fleet) LoadAccess(dst any) error {
-	if f.cfg.Path == "" {
-		return nil
-	}
-	b, err := os.ReadFile(f.cfg.Path + ".access")
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	g := f.aead()
-	if len(b) < g.NonceSize() {
-		return errors.New("fleet: truncated access data")
-	}
-	pt, err := g.Open(nil, b[:g.NonceSize()], b[g.NonceSize():], []byte("SLACCESS1|"+f.cfg.Tenant))
-	if err != nil {
-		return errors.New("fleet: cannot authenticate access data")
-	}
-	defer clear(pt)
-	return json.Unmarshal(pt, dst)
-}
-
-func (f *Fleet) SaveAccess(src any) error {
-	if f.cfg.Path == "" {
-		return nil
-	}
-	pt, err := json.Marshal(src)
-	if err != nil {
-		return err
-	}
-	defer clear(pt)
-	g := f.aead()
-	n := make([]byte, g.NonceSize())
-	rand.Read(n)
-	return writeAtomic(f.cfg.Path+".access", g.Seal(n, n, pt, []byte("SLACCESS1|"+f.cfg.Tenant)))
-}
-
-func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
+	tmp := f.cfg.Path + ".tmp"
 	fh, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -331,7 +305,7 @@ func writeAtomic(path string, b []byte) error {
 	if err := fh.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return os.Rename(tmp, f.cfg.Path)
 }
 
 // bump: a new down/gw version (only grows, also across restarts).

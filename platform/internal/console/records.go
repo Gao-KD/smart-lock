@@ -103,7 +103,7 @@ func (c *Console) noteHead(l *LockView, head uint32) {
 	}
 	now := time.Now()
 	for s := from; s <= head; s++ {
-		if !l.logSeen[s] {
+		if !l.logSeen[s] && !l.stored[s] {
 			if _, ok := l.missing[s]; !ok {
 				l.missing[s] = now
 			}
@@ -205,6 +205,9 @@ func (c *Console) onRecord(eui uint64, l *LockView, m *slp.AppMsg) {
 
 // RunBackground pulls missing records. Call once.
 func (c *Console) RunBackground(ctx context.Context) {
+	if c.iot != nil {
+		go c.iot.run(ctx)
+	}
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {

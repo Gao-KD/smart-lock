@@ -84,6 +84,8 @@ def parse(file):
                     require(not row["index"] and re.fullmatch(r"(?:[0-9a-fA-F]{2}){4,10}", row["uid"])
                             and len(row["uid"]) in (8, 14, 20), "卡 UID 须为 4/7/10 字节十六进制")
                     body["uid"] = row["uid"]
+                elif kind == "phone":  # a student; other roles are set on the operator page
+                    require(not row["uid"] and not row["index"], "手机授权不填 UID 和索引")
                 else:
                     require(kind in ("fingerprint", "face") and not row["uid"], "凭证类型或索引无效")
                     body["index"] = number(row["index"], 0, 65535)
@@ -98,37 +100,55 @@ def parse(file):
 
 
 def run_batch(rows, call, wait):
-    # One command at a time. If an operation is uncertain, never follow it
-    # with a contradictory change for the same door in this run.
+    """Hands every row to the platform, then reports what the locks confirmed.
+
+    The platform stores the changes, keeps their order for each lock and
+    repeats them while a lock is out of reach. Running the same file again
+    with the same request ids changes nothing and continues the report.
+    """
+    jobs = {}
+    failed = False
+
+    def report(key, status, job=None, **more):
+        nonlocal failed
+        failed = failed or status not in ("ok", "session_revoked")
+        print(json.dumps(dict(request_id=key, job_id=job, status=status, **more)), flush=True)
+
     unresolved = set()
     for key, lock, body in rows:
         prefix = f"locks/{lock}/"
-        msg, status = None, "uncertain"
         try:
-            if lock in unresolved:
-                status = "skipped"
+            if lock in unresolved:  # an earlier row may be missing: keep the order
+                report(key, "skipped")
             elif body["action"] == "revoke_phone":
                 call("DELETE", prefix + f"users/{body['user_id']}/phone")
-                status = "session_revoked"
+                report(key, "session_revoked")
             else:
-                msg = int(call("POST", prefix + "credentials", body, key)["msg_id"])
-                end = time.monotonic() + wait
-                while True:
-                    result = call("GET", f"commands/{msg}")
-                    status = result["status"]
-                    if status == "executed":
-                        status = "ok" if result.get("result") == "OK" else "check_result"
-                    if status in ("ok", "check_result", "failed", "expired") or time.monotonic() >= end:
-                        break
-                    time.sleep(0.5)
+                jobs[key] = int(call("POST", prefix + "credentials", body, key)["job_id"])
         except HTTPError as exc:
-            status = f"http_{exc.code}"
-        except (OSError, ValueError, TypeError, KeyError):
-            status = "uncertain"
-        print(json.dumps(dict(request_id=key, msg_id=msg, status=status)), flush=True)
-        if status not in ("ok", "session_revoked"):
+            report(key, f"http_{exc.code}")
             unresolved.add(lock)
-    return int(bool(unresolved))
+        except (OSError, ValueError, TypeError, KeyError):
+            report(key, "uncertain")
+            unresolved.add(lock)
+    end = time.monotonic() + wait
+    while jobs:
+        for key, job in list(jobs.items()):
+            try:
+                state = call("GET", f"jobs/{job}")
+            except (OSError, ValueError):
+                continue  # asked again below
+            if state.get("done"):
+                del jobs[key]
+                results = [i.get("lock_result") or i["state"] for i in state.get("items", [])]
+                report(key, "ok" if state.get("ok") else "check_result", job, **({"result": results} if results else {}))
+        if time.monotonic() >= end:
+            break
+        if jobs:
+            time.sleep(0.5)
+    for key, job in jobs.items():
+        report(key, "pending", job)  # still stored on the platform, and delivered later
+    return int(failed)
 
 
 def ticket(args):
@@ -142,10 +162,14 @@ def ticket(args):
         require(not args.until, "维修工单由服务端限定有效期")
         body["action"] = args.action
     if args.action == "replace":
-        body["replacement"] = eui(args.spare)
-        require(args.spare != args.lock, "新旧锁号相同")
+        if args.spare:  # otherwise the technician may use any free board
+            body["replacement"] = eui(args.spare)
+            require(args.spare != args.lock, "新旧锁号相同")
+        if args.dead:
+            body.update(old_dead=True, reason=args.dead)
+        body["keep_panel"] = args.keep_panel
     else:
-        require(not args.spare, "仅换锁可指定新锁号")
+        require(not (args.spare or args.dead or args.keep_panel), "仅更换主板可指定备件、故障原因和前面板")
     if args.action == "sync":
         require(args.grants, "补发需要 --grants 名单")
         with open(args.grants, encoding="utf-8-sig", newline="") as file:
@@ -173,6 +197,8 @@ def main():
     one.add_argument("user")
     one.add_argument("--until", default="")
     one.add_argument("--spare", default="")
+    one.add_argument("--dead", default="", metavar="故障原因", help="旧主板已损坏，无法应答")
+    one.add_argument("--keep-panel", action="store_true", help="前面板沿用旧的，指纹和人脸不用重录")
     one.add_argument("--grants", default="")
     batch = cmds.add_parser("batch")
     batch.add_argument("csv")

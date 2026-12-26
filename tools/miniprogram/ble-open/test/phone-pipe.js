@@ -29,10 +29,16 @@ global.wx = {
   closeBLEConnection: o => send('disconnect').then(o.success, o.fail),
 };
 (async () => {
-  for await (const line of readline.createInterface({ input: process.stdin })) {
-    const key = JSON.parse(line);
+  const input = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+  const signTime = async nonce => { // the test asks the platform, as the page does
+    console.log(JSON.stringify({ sign: nonce }));
+    return JSON.parse((await input.next()).value);
+  };
+  for (let line = await input.next(); !line.done; line = await input.next()) {
+    const key = JSON.parse(line.value);
+    if (key.clock !== undefined) await send('clock ' + key.clock);
     if (key.probe) await send('setup');
     const call = key.probe ? client.prove : key.messages ? client.maintain : client.openDoor;
-    console.log(JSON.stringify(await call({deviceId:'test', small:true, setup:!!key.probe}, key, () => {})));
+    console.log(JSON.stringify(await call({deviceId:'test', small:true, setup:!!key.probe}, key, () => {}, signTime)));
   }
 })().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => lock.stdin.end());

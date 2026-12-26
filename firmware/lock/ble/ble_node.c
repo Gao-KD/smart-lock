@@ -492,6 +492,7 @@ static void start_phone(ble_node_t *n, uint32_t now)
 {
     memset(&n->part, 0, sizeof(n->part));
     n->phone = BLE_PH_CHALLENGED;
+    n->phone_timed = false;
     n->phone_deadline = now + SLB_PHONE_TIMEOUT_MS;
     fill_random(n, n->phone_nonce, SLB_PH_NONCE_LEN, now);
     uint8_t c[SLB_PH_CHALLENGE_LEN];
@@ -705,6 +706,24 @@ static void phone_maint_auth(ble_node_t *n, const uint8_t *d, uint32_t now)
     nlog(n, "maintenance session open");
 }
 
+/* TIME (11.8): the platform's clock, signed for the nonce of this very
+ * connection. It cannot have been stored, so unlike TIME_SYNC it may also move
+ * the clock back. One try per connection; the login follows on the same one. */
+static void phone_time(ble_node_t *n, const uint8_t *d, uint32_t now)
+{
+    uint8_t in[3 + 4 + SLB_PH_NONCE_LEN] = { 'B', 'T', 'M' }, mac[8];
+    uint8_t rsp[2] = { SLB_PH_TIME_RSP, SLP_RESULT_DENIED };
+    n->phone_timed = true;
+    memcpy(in + 3, d + 1, 4);
+    memcpy(in + 7, n->phone_nonce, SLB_PH_NONCE_LEN);
+    if (slp_app_mac(n->k_app, n->eui, in, sizeof(in), mac) == SLP_OK && same8(mac, d + 5)) {
+        lock_app_time_fresh(n->app, slp_le32(d + 1));
+        n->phone_deadline = now + SLB_PHONE_TIMEOUT_MS;
+        rsp[1] = SLP_RESULT_OK;
+    }
+    n->ops->phone_send(n->ctx, rsp, sizeof(rsp));
+}
+
 /* No retransmission of an already assembled command. Only the complete
  * message goes to the normal proof / MIC and anti-replay checks. */
 static void send_part(ble_node_t *n, uint32_t now)
@@ -813,8 +832,17 @@ void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t 
         uint8_t mode = n->app->install_mode ? 0 : (n->link.phone_only ? SLP_BIND_PHONE_ONLY : 1);
         uint8_t input[20] = {'B','F','P',mode}, rsp[10] = {SLB_PH_FIELD_RSP,mode};
         memcpy(input + 4, d + 1, 16);
-        if (slp_app_mac(n->k_app, n->eui, input, sizeof(input), rsp + 2) == SLP_OK)
+        if (slp_app_mac(n->k_app, n->eui, input, sizeof(input), rsp + 2) == SLP_OK) {
             n->ops->phone_send(n->ctx, rsp, sizeof(rsp));
+            /* Several doors may have had their button pressed: the one the
+             * phone picked beeps and shows green, and the installer confirms
+             * that before anything is registered. */
+            hal_indicate(HAL_IND_OK);
+        }
+        return;
+    }
+    if (n->phone == BLE_PH_CHALLENGED && d[0] == SLB_PH_TIME && len == SLB_PH_TIME_LEN) {
+        if (!n->phone_timed) phone_time(n, d, now);
         return;
     }
     if (n->phone == BLE_PH_CHALLENGED && len == SLB_PH_OPEN_LEN &&

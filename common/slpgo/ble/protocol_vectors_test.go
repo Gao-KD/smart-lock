@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
+	"time"
 
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 )
@@ -76,6 +77,9 @@ func TestLockProtocolVectors(t *testing.T) {
 	if r, err := VerifyPhoneResult(kph, vecLock, nl, np, []byte{0x03, 0x00, 0x12, 0x56, 0xab, 0xe9}); err != nil || r != 0 {
 		t.Fatalf("N4 RESULT: %v", err)
 	}
+
+	// 11.8 TIME, also in firmware/lock/tests/test_ble.c
+	eqHex(t, "TIME", PhoneTime(ka, vecLock, seqBytes(0, 8), time.Unix(1764576000, 0)), "0d004b2d69339fddbf2f5fb35d")
 
 	// N5 STATUS relayed through the phone, and its answer
 	st := &slp.AppMsg{Cmd: slp.CmdStatus, MsgID: 3001, ExpiresAt: 1764576060}

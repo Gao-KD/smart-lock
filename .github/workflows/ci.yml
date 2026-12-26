@@ -116,3 +116,17 @@ jobs:
       - name: Logs
         if: always()
         run: tail -n 50 blesim.log .blesim/logs/*.log
+
+  # Stand-alone IoT platform (-iot) through its public API only: import,
+  # binding, bulk access, remote control, gateway failure, platform killed.
+  iot-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - run: scripts/iot-e2e.sh
+      - name: Logs
+        if: failure()
+        run: tail -n 80 .iot-e2e/logs/platform.log .iot-e2e/logs/blesim.log

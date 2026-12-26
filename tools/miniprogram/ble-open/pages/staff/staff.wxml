@@ -1,0 +1,55 @@
+<view class="screen">
+  <view class="eyebrow">校园门禁 · 安装维修</view>
+  <view class="heading">{{title || (name ? '你好，' + name : '安装与维修')}}</view>
+
+  <view class="panel" wx:if="{{!name}}">
+    <view class="name">输入工作密钥</view>
+    <view class="desc">密钥由管理员在运维网页发放，只需输入一次。手机丢失时请管理员停用。</view>
+    <input class="field" password maxlength="128" placeholder="sl_…" value="{{typed}}" data-field="typed" bindinput="input" />
+    <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="login">进入</button>
+  </view>
+
+  <block wx:elif="{{!action}}">
+    <view class="item" wx:for="{{actions}}" wx:key="id" data-id="{{item.id}}" bindtap="choose">
+      <view class="name">{{item.name}}</view>
+      <view class="note">{{item.desc}}</view>
+    </view>
+    <button class="text" bindtap="logout">清除本机密钥</button>
+  </block>
+
+  <view class="panel" wx:elif="{{action === 'install'}}">
+    <view class="label">楼栋</view>
+    <input class="field" maxlength="32" placeholder="例如 3号楼" value="{{building}}" data-field="building" bindinput="input" />
+    <view class="label">楼层</view>
+    <input class="field" maxlength="4" placeholder="例如 2，地下一层填 -1" value="{{floor}}" data-field="floor" bindinput="input" />
+    <view class="label">房间</view>
+    <input class="field" maxlength="32" placeholder="例如 201" value="{{room}}" data-field="room" bindinput="input" />
+    <view class="row"><view>这里没有网关，只用手机开门</view><switch color="#096c59" checked="{{phoneOnly}}" data-field="phoneOnly" bindchange="toggle" /></view>
+    <view class="desc">短按门锁室内侧的设置键，再点下面的按钮。找到的锁会响一声。</view>
+    <button class="main" loading="{{busy}}" disabled="{{busy}}" bindtap="install">{{busy ? '处理中' : '按设置键找锁'}}</button>
+  </view>
+
+  <view class="panel" wx:elif="{{!picked}}">
+    <input class="field" placeholder="搜索楼栋或房间" value="{{query}}" bindinput="search" />
+    <view class="line" wx:for="{{rooms}}" wx:key="lock" data-index="{{index}}" bindtap="pickRoom">
+      <view>{{item.label}}</view><view class="note">{{item.note}}</view>
+    </view>
+    <view class="desc" wx:if="{{!rooms.length && !busy}}">没有符合的房间。</view>
+    <view class="desc" wx:if="{{more}}">还有更多房间，请输入楼栋或房间号。</view>
+  </view>
+
+  <view class="panel" wx:else>
+    <view class="name">{{picked.label}}</view>
+    <view class="note">{{picked.note}} · 主板 {{picked.lock}}</view>
+    <block wx:if="{{action === 'replace'}}">
+      <view class="row"><view>旧主板已经坏了，没有反应</view><switch color="#096c59" checked="{{oldDead}}" data-field="oldDead" bindchange="toggle" /></view>
+      <input wx:if="{{oldDead}}" class="field" maxlength="60" placeholder="故障原因，例如进水、不通电" value="{{reason}}" data-field="reason" bindinput="input" />
+      <view class="row"><view>前面板继续用旧的</view><switch color="#096c59" checked="{{keepPanel}}" data-field="keepPanel" bindchange="toggle" /></view>
+      <view class="desc">{{keepPanel ? '原来的门卡、密码、指纹和人脸会自动下发到新主板。' : '门卡和密码会自动下发，指纹和人脸要重新录入。'}}</view>
+    </block>
+    <button class="main" loading="{{busy}}" disabled="{{busy}}" bindtap="start">{{busy ? '处理中' : '开始'}}</button>
+  </view>
+
+  <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
+  <button class="text" wx:if="{{action}}" disabled="{{busy}}" bindtap="back">返回</button>
+</view>
