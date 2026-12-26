@@ -5,28 +5,52 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>门锁物联平台</title>
 <style>
-:root{--bg:#f3f6f5;--card:#fff;--ink:#14302b;--soft:#566b66;--line:#dbe4e1;--main:#096c59;--bad:#a93422;--warn:#8a5a00;--good:#1c6b3c}
-@media (prefers-color-scheme:dark){:root{--bg:#101917;--card:#182422;--ink:#e4eeeb;--soft:#9fb3ae;--line:#2d3d39;--main:#3fa58f;--bad:#f0917f;--warn:#e3b45a;--good:#77c796}}
+:root{--bg:#fff;--card:#fff;--ink:#14302b;--soft:#566b66;--line:#dbe4e1;--panel:#eef4f2;--main:#096c59;--bad:#a93422;--warn:#8a5a00;--good:#1c6b3c;
+  --wall:#12352e;--ok:#d6ebe3;--off:#ff7a2f;--low:#ffd24d;--wait:#456c62;--phone:#7fb5a4;--none:#1f4a41}
+@media (prefers-color-scheme:dark){:root{--bg:#101917;--card:#16211f;--ink:#e4eeeb;--soft:#9fb3ae;--line:#2d3d39;--panel:#1b2a27;--main:#1f7f6b;--bad:#f0917f;--warn:#e3b45a;--good:#77c796;--wall:#0b231e}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
-header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-header b{font-size:17px}
-nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
-nav button{background:none;border:0;color:var(--soft);padding:7px 12px;border-radius:8px}
-nav button.on{background:var(--main);color:#fff}
-main{max-width:1240px;margin:0 auto;padding:22px 20px 80px}
-h2{font-size:20px;margin:0 0 14px}h3{font-size:16px;margin:24px 0 8px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;display:flex;flex-wrap:wrap;min-height:100vh}
+header{flex:1 0 200px;background:#12352e;color:#fff;padding:22px 14px;display:flex;flex-direction:column;gap:20px}
+header b{font-size:19px;padding:0 10px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{flex:1 0 max(96px,calc((300px - 100%)*999));max-width:100%;text-align:left;background:none;border:0;color:#fff;min-height:42px;padding:7px 12px;border-radius:8px}
+nav button:hover{background:#1f4a41}nav button.on{background:#2d6256}
+#who{margin-top:auto;padding:0 10px;color:#b9d3cb;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#who button{background:none;border-color:#47736a;color:#fff}
+main{flex:999 1 560px;min-width:0;padding:26px clamp(16px,2.4vw,36px) 80px}
+h1{font-size:28px;line-height:1.25;margin:0}h2{font-size:20px;margin:0 0 14px}h3{font-size:16px;margin:24px 0 8px}
+.head{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:18px}
+.figures{display:flex;flex-wrap:wrap;gap:4px 14px;border-block:1px solid var(--line);padding:10px 0;margin-bottom:22px}
+.figure{border:0;background:none;text-align:left;padding:6px 18px 6px 0}
+.figure strong{display:block;font-size:28px;line-height:1.2}.figure span{color:var(--soft)}.figure:hover span{text-decoration:underline}
+.campuses{display:flex;flex-wrap:wrap;gap:18px 34px;margin-bottom:24px}.campuses h2{font-size:16px;margin:0 0 8px}
+.blocks{display:flex;flex-wrap:wrap;gap:10px}
+.block{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;text-align:left;border:2px solid var(--line);border-radius:10px;padding:10px;line-height:1.4}
+.block:hover{background:var(--panel)}.block.on{border-color:var(--main);background:var(--panel)}.block b{margin-top:8px}.block span{font-size:13px}
+.facade{background:var(--wall);border-radius:3px 3px 0 0;display:block}
+path.ok{fill:var(--ok)}path.off{fill:var(--off)}path.low{fill:var(--low)}path.wait{fill:var(--wait)}path.phone{fill:var(--phone)}path.none{fill:var(--none)}
+.split{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start;margin-bottom:26px}.grow{flex:999 1 500px;min-width:0}
+.row.bar{align-items:center;margin-top:0}.row.bar h2{margin:0 8px 0 0}
+.chip{display:inline-flex;align-items:center;gap:7px;border-radius:20px}.chip.on{background:#12352e;color:#fff}
+.chip i{width:12px;height:12px;border-radius:3px;border:1px solid #12352e}
+.hint{background:var(--panel);border-radius:10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.front{background:var(--wall);border-radius:12px 12px 0 0;padding:16px;display:flex;flex-direction:column;gap:10px}
+.level{display:flex;gap:10px}.level>span{flex:0 0 38px;color:#cfe3dc;font-size:13px;padding-top:7px}
+.level>div{flex:1;min-width:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:4px}
+.door{height:36px;border:0;border-radius:4px;padding:0 2px;font-size:12px;overflow:hidden}
+.door.on{box-shadow:0 0 0 2px var(--wall),0 0 0 5px #fff}.door.dim{opacity:.22}
+.ok{background:var(--ok);color:#12352e}.off{background:var(--off);color:#261000}.low{background:var(--low);color:#2b2000}.wait{background:var(--wait);color:#fff}.phone{background:var(--phone);color:#0c2620}.none{background:var(--none);color:#cfe3dc}
+.row.under{border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;padding:12px 16px;margin:0;align-items:center}.row.under .last{margin-left:auto}
+.side{flex:1 1 275px;min-width:0;background:var(--panel);border-radius:12px;padding:20px}.side h2{font-size:24px;margin:0}.side p{margin:4px 0 12px}
+.tag{display:inline-block;padding:2px 12px;border-radius:6px;font-weight:700}
+dl{display:grid;grid-template-columns:66px minmax(0,1fr);gap:6px 10px}dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;text-align:left;color:var(--ink)}
-.tile strong{display:block;font-size:28px;line-height:1.25;font-weight:650}
-.tile span{color:var(--soft)}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th{text-align:left;color:var(--soft);font-weight:500}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 td.wrap{white-space:normal;min-width:180px;overflow-wrap:anywhere}
-tr.link{cursor:pointer}tr.link:hover{background:var(--bg)}
+tr.link{cursor:pointer}tr.link:hover{background:var(--panel)}
 code{font-size:13px}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 14px}
@@ -124,6 +148,104 @@ function confirmBox(title, text, word) {
   });
 }
 
+// ---- buildings ----
+let places = []; // the building list, read again with every page
+const view = {building: "", room: "", filter: ""}; // what is open on the first page
+const byName = (a, b) => a.localeCompare(b, "zh-CN", {numeric: true});
+const nameOf = id => { const b = places.find(x => x.building === id); return b ? [b.campus, b.name].filter(Boolean).join(" ") : id; };
+const DOOR = {ok: "在线", off: "离线", low: "电量低", wait: "等待绑定", phone: "仅手机", none: "未装锁"};
+const condition = l => l.state !== "bound" ? "wait" : !l.phone_only && !l.online ? "off" : l.battery_low ? "low" : l.phone_only ? "phone" : "ok";
+// The building seen from outside: one window per room, top floor first.
+function facade(b) {
+  const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const wide = Math.max(1, ...b.levels.map(f => f.rooms.length)), step = Math.min(5, 150 / wide), w = wide * step + 7, height = Math.max(1, b.levels.length) * 8 + 6;
+  const out = svg("svg", {class: "facade", width: w, height, viewBox: `0 0 ${w} ${height}`, "aria-hidden": "true"});
+  for (const k of Object.keys(DOOR)) {
+    const d = b.levels.flatMap((f, y) => f.rooms.map((r, x) => r.is === k ? `M${4 + x * step} ${4 + y * 8}h${step * .8}v6h${-step * .8}z` : "")).join("");
+    if (d) out.append(svg("path", {d, class: k}));
+  }
+  return out;
+}
+const BUILDING_ACTIONS = [["emergency-open", "紧急全开", "所有联网门锁会打开并保持常开，直到解除。"], ["lockdown", "整栋封锁", "普通用户将不能从外面开门，直到解除。"], ["release", "解除", "恢复正常开门。"]];
+async function runBuilding(b, action, title, text) {
+  const name = nameOf(b.building);
+  if (!(await confirmBox(title, `${name}：${text}离线门锁收不到指令，要派人到场。`, b.name))) return;
+  const op = await post(`/iot/v1/buildings/${encodeURIComponent(b.building)}/${action}`), d = $("dlg"), out = h("div", {}, "正在下发");
+  fill(d, h("h2", {}, `${name} ${title}`), out, h("div", {class: "row end"}, h("button", {onclick: () => d.close()}, "关闭")));
+  if (!d.open) d.showModal();
+  for (let i = 0; i < 20 && d.open && out.isConnected; i++) {
+    const s = await get("/iot/v1/operations/" + op.operation_id);
+    fill(out, h("h3", {}, `${s.confirmed} / ${s.total} 把已确认`),
+      op.no_gateway.length ? h("p", {class: "bad"}, "没有网关、要派人处理的房间：" + op.no_gateway.join("、")) : null,
+      s.unconfirmed.length ? table(["还没确认的房间", "状态"], s.unconfirmed.map(x => tr([x.room, [x.status, x.result, x.reason].filter(Boolean).join(" ")]))) : h("p", {class: "good"}, "✓ 联网门锁全部确认"));
+    if (!s.unconfirmed.length) break;
+    await nap(2000);
+  }
+}
+// Rooms as text, one floor per line: "2: 201~220, 222". A dash can be part
+// of a room number, so it never means a range.
+function floorsToText(floors) {
+  return [...floors].sort((a, b) => a.floor - b.floor).map(f => {
+    const parts = [];
+    for (const room of [...f.rooms].sort(byName)) {
+      const m = /^(.*?)(\d+)$/.exec(room), last = parts.at(-1);
+      if (m && last?.m && last.m[1] === m[1] && last.m[2].length === m[2].length && +last.m[2] + 1 === +m[2]) { last.m = m; last.to = room; }
+      else parts.push({m, from: room, to: room});
+    }
+    return `${f.floor}: ` + parts.map(p => p.from === p.to ? p.from : `${p.from}~${p.to}`).join(", ");
+  }).join("\n");
+}
+function textToFloors(text) {
+  const lines = text.split(/\r?\n/).filter(x => x.trim());
+  if (!lines.length) throw new Error("请填写楼层和房间");
+  return lines.map(line => {
+    const m = /^\s*(-?\d+)\s*(?:层|楼)?\s*[:：](.*)$/.exec(line);
+    if (!m) throw new Error(`“${line.trim()}”要写成 楼层: 房间，例如 2: 201~220`);
+    const rooms = m[2].split(/[,，、]/).map(x => x.trim()).filter(Boolean).flatMap(part => {
+      const ends = part.split(/[~～]/).map(x => x.trim());
+      if (ends.length === 1) return part;
+      const [a, b] = ends.map(x => /^(.*?)(\d+)$/.exec(x));
+      if (ends.length !== 2 || !a || !b || b[1] && a[1] !== b[1] || +a[2] > +b[2] || +b[2] - +a[2] >= 1000) throw new Error(`“${part}”不是有效的房间范围`);
+      return Array.from({length: b[2] - a[2] + 1}, (_, i) => a[1] + String(+a[2] + i).padStart(a[2].length, "0"));
+    });
+    if (!rooms.length) throw new Error(m[1] + " 层没有房间");
+    return {floor: +m[1], rooms};
+  });
+}
+function buildingDialog(b) {
+  const d = $("dlg"), campuses = [...new Set(places.map(p => p.campus).filter(Boolean))];
+  const campus = h("input", {value: b?.campus || "", maxlength: 24, list: "campus-list", placeholder: "例如 东校区"}), name = h("input", {value: b?.name || "", maxlength: 24, placeholder: "例如 3号楼"});
+  const rooms = h("textarea", {value: b ? floorsToText(b.floors) : "", placeholder: "1: 101~120\n2: 201~220, 222", spellcheck: "false"});
+  const from = h("input", {type: "number", value: 1, size: 4}), to = h("input", {type: "number", value: 6, size: 4}), per = h("input", {type: "number", min: 1, max: 99, value: 20, size: 4}), total = h("span", {class: "soft"});
+  const sum = () => { try { const f = textToFloors(rooms.value); total.textContent = `${f.length} 层，${f.reduce((n, x) => n + x.rooms.length, 0)} 间`; } catch { total.textContent = ""; } };
+  rooms.oninput = sum; sum();
+  fill(d, h("h2", {}, b ? "修改楼栋" : "新增楼栋"),
+    h("div", {class: "row"}, field("校区或片区（只有一个可不填）", campus), field("楼栋名称", name), h("datalist", {id: "campus-list"}, campuses.map(c => h("option", {value: c})))),
+    b && h("p", {class: "soft"}, "对接编号 ", h("code", {}, b.building), "，宿管平台和批量名单用它指定楼栋，改名后不变。"),
+    h("h3", {}, "楼层和房间"), h("div", {class: "row"}, field("从几层", from), field("到几层", to), field("每层几间", per), h("button", {onclick: () => {
+      const a = +from.value, z = +to.value, n = +per.value;
+      if (!(Number.isInteger(a) && Number.isInteger(z) && a >= 1 && z >= a && z <= 200 && n >= 1 && n <= 99)) return say("楼层从 1 开始，每层 1 至 99 间");
+      rooms.value = Array.from({length: z - a + 1}, (_, i) => `${a + i}: ${a + i}01~${a + i}${String(n).padStart(2, "0")}`).join("\n"); sum();
+    }}, "按规则填写")),
+    h("p", {class: "soft"}, "每行一层，可以再手工增减。连续的房间用 ~ 连接，地下一层写 -1。"), rooms, h("p", {}, total),
+    h("div", {class: "row end"}, b?.listed && !b.doors.size && !b.gws.length ? btn("删除楼栋", async () => {
+      if (!(await confirmBox("删除楼栋", `${nameOf(b.building)} 会从清单移除。`, b.name))) return;
+      await api("DELETE", "/iot/v1/buildings/" + encodeURIComponent(b.building)); d.close(); view.building = ""; open("overview"); say("已删除");
+    }, "danger") : null, h("button", {onclick: () => d.close()}, "取消"), btn("保存", async () => {
+      const body = {campus: campus.value.trim(), name: name.value.trim(), floors: textToFloors(rooms.value)};
+      if (!body.name) throw new Error("请填写楼栋名称");
+      let saved;
+      try { saved = await (b ? api("PUT", "/iot/v1/buildings/" + encodeURIComponent(b.building), body) : post("/iot/v1/buildings", body)); }
+      catch (e) {
+        const kept = /must stay: (.*)$/.exec(e.message), twice = /room (\S+) is there twice/.exec(e.message);
+        throw kept ? new Error("这些房间已经装了锁，不能去掉：" + kept[1]) : /exists/.test(e.message) ? new Error("已经有同名的楼栋") : twice ? new Error(`房间 ${twice[1]} 重复了`)
+          : /floor -?\d+ is/.test(e.message) ? new Error("楼层重复，或不在 -20 至 200 之间") : /rooms required/.test(e.message) ? new Error("一栋楼最多 1000 间") : /quotes/.test(e.message) ? new Error("名称和房间号太长，或含有逗号、斜杠、引号") : e;
+      }
+      d.close(); view.filter = ""; open("overview", saved.building); say("已保存");
+    }, "main")));
+  d.showModal();
+}
+
 const STATE = {registered: "库存", installed: "等待网关", assigned: "等待绑定", binding: "正在绑定", bound: "使用中", retired: "已停用"};
 const KIND = {card: "门卡", password: "密码", fingerprint: "指纹", face: "人脸", phone: "手机", offline_password: "离线密码", remote: "远程"};
 const ACTION = {grant: "授权", revoke: "删除", revoke_user: "删除用户"};
@@ -139,7 +261,7 @@ const ROLE = {partner: "业务平台", operator: "运维管理员", technician: 
 const online = l => l.phone_only ? h("span", {class: "soft"}, "仅手机") : l.state !== "bound" ? h("span", {class: "warn"}, "◌ " + STATE[l.state]) :
   l.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线");
 const battery = l => !l.battery_mv ? "—" : h("span", {class: l.battery_low ? "bad" : ""}, (l.battery_low ? "⚠ " : "") + (l.battery_mv / 1000).toFixed(2) + " V");
-const place = x => [x.building, x.room].filter(Boolean).join(" ") || "—";
+const place = x => [nameOf(x.building), x.room].filter(Boolean).join(" ") || "—";
 function eventRow(e) {
   const d = e.detail || {}, more = [];
   if (e.type === "access_change") more.push(ACTION[d.action], KIND[e.kind], HOLDER[d.credential] || d.credential, d.lock_result && d.lock_result !== "NOTHING_TO_SEND" && "门锁返回 " + d.lock_result);
@@ -157,31 +279,81 @@ function eventRow(e) {
 const eventTable = es => table(["时间", "位置", "类型", "结果", "用户号", "说明"], es.map(eventRow));
 
 const PAGES = {
-  overview: ["概览", async page => {
+  overview: ["楼栋", async (page, arg) => {
     const [locks, gws, alarms] = await Promise.all([get("/iot/v1/locks"), get("/iot/v1/gateways"), get("/iot/v1/events?latest=1&type=alarm&limit=10")]);
-    const inUse = locks.filter(l => l.state === "bound"), off = inUse.filter(l => !l.phone_only && !l.online), low = locks.filter(l => l.battery_low),
-      wait = locks.filter(l => l.state !== "bound"), todo = locks.reduce((n, l) => n + l.pending_changes, 0);
-    const placed = gws.filter(g => g.state === "installed"), gwOff = placed.filter(g => !g.online);
-    const tile = (n, text, bad, go) => h("button", {class: "tile", onclick: go}, h("strong", {class: bad && n ? "bad" : ""}, n), h("span", {}, text));
-    page(h("div", {class: "tiles"},
-      tile(locks.length, "已安装门锁", false, () => open("locks")), tile(off.length, "离线门锁", true, () => open("locks", "offline")),
-      tile(low.length, "电量低", true, () => open("locks", "low")), tile(wait.length, "等待绑定", false, () => open("locks", "waiting")),
-      tile(todo, "未下发的授权变更", false, () => open("locks", "pending")), tile(gwOff.length + " / " + placed.length, "离线网关", gwOff.length > 0, () => open("gateways"))),
-    gwOff.length ? h("div", {class: "card"}, h("h2", {}, "离线网关"), table(["网关", "位置", "负责门锁", "最近在线"], gwOff.map(g => tr([g.id, `${g.building} ${g.floor} 层`, g.locks, when(g.last_seen)])))) : null,
+    if (arg) { view.building = arg; view.room = ""; }
+    const count = k => locks.filter(l => condition(l) === k).length, placed = gws.filter(g => g.state === "installed"), gwOff = placed.filter(g => !g.online),
+      todo = locks.reduce((n, l) => n + l.pending_changes, 0);
+    const figure = (n, text, bad, go) => h("button", {class: "figure", "data-k": "f" + text, onclick: go}, h("strong", {class: bad && n ? "bad" : ""}, n), h("span", {}, text));
+    const at = new Map(places.map(b => [b.building, {...b, doors: new Map(), gws: placed.filter(g => g.building === b.building)}]));
+    for (const l of locks) at.get(l.building)?.doors.set(l.room, l);
+    const all = [...at.values()].sort((a, b) => byName(a.campus || "", b.campus || "") || byName(a.name, b.name));
+    // Every room of the list, and what is behind its door.
+    for (const b of all) {
+      b.levels = [...b.floors].sort((x, y) => y.floor - x.floor).map(f => ({floor: f.floor, rooms: [...f.rooms].sort(byName).map(room => {
+        const lock = b.doors.get(room);
+        return {room, lock, is: lock ? condition(lock) : "none"};
+      })}));
+      b.rooms = b.levels.flatMap(f => f.rooms);
+      b.n = k => b.rooms.filter(r => r.is === k).length;
+      b.gwOff = b.gws.filter(g => !g.online).length;
+    }
+    const figures = h("div", {class: "figures"},
+      figure(locks.length, "已安装门锁", false, () => open("locks")), figure(count("off"), "离线门锁", true, () => open("locks", "offline")),
+      figure(locks.filter(l => l.battery_low).length, "电量低", true, () => open("locks", "low")), figure(count("wait"), "等待绑定", false, () => open("locks", "waiting")),
+      figure(todo, "未下发的授权变更", false, () => open("locks", "pending")), figure(gwOff.length + " / " + placed.length, "离线网关", gwOff.length > 0, () => open("gateways")));
+    const head = h("div", {class: "head"}, h("div", {}, h("h1", {}, me.site || me.tenant), h("span", {class: "soft"}, all.length ? `${all.length} 栋楼，${all.reduce((n, b) => n + b.rooms.length, 0)} 间房` : "还没有楼栋")),
+      ops() && h("button", {class: "main", "data-k": "add", onclick: () => buildingDialog()}, "新增楼栋"));
+    if (!all.length) {
+      page(head, h("div", {class: "card"}, h("h2", {}, "先建楼栋"), h("p", {}, "填好校区、楼栋、楼层和房间后，安装人员在小程序里直接选房间，不用手写。"),
+        ops() ? h("button", {class: "main", onclick: () => buildingDialog()}, "新增第一栋楼") : h("p", {class: "soft"}, "请运维管理员新增楼栋。")));
+      return 10000;
+    }
+    const worst = b => b.n("off") * 100 + b.gwOff * 100 + b.n("low");
+    const cur = at.get(view.building) || [...all].sort((a, b) => worst(b) - worst(a))[0];
+    view.building = cur.building;
+    const status = b => [b.n("off") && b.n("off") + " 离线", b.n("low") && b.n("low") + " 低电", b.n("wait") && b.n("wait") + " 待绑", b.gwOff && b.gwOff + " 网关离线"].filter(Boolean).join("，")
+      || (b.doors.size ? "正常" : "未装锁");
+    const again = () => open("overview");
+    const campuses = [...new Set(all.map(b => b.campus || ""))];
+    const strip = h("div", {class: "campuses"}, campuses.map(c => h("section", {}, campuses.length > 1 || c ? h("h2", {}, c || "未分校区") : null,
+      h("div", {class: "blocks"}, all.filter(b => (b.campus || "") === c).map(b => h("button", {class: "block" + (b === cur ? " on" : ""), "data-k": "b" + b.building, "aria-pressed": String(b === cur),
+        onclick: () => { view.filter = ""; open("overview", b.building); }}, facade(b), h("b", {}, b.name), h("span", {}, status(b))))))));
+
+    // No room chosen: the first one that needs somebody.
+    const pick = cur.rooms.find(r => r.room === view.room) || ["off", "low", "wait", "ok", "phone"].map(k => cur.rooms.find(r => r.is === k)).find(Boolean) || cur.rooms[0];
+    const kinds = Object.keys(DOOR).filter(k => cur.n(k));
+    if (!kinds.includes(view.filter)) view.filter = "";
+    const front = h("div", {class: "front"}, cur.levels.map(f => h("div", {class: "level"}, h("span", {}, f.floor + " 层"), h("div", {}, f.rooms.map(r =>
+      h("button", {class: `door ${r.is}` + (r === pick ? " on" : "") + (view.filter && view.filter !== r.is ? " dim" : ""), "data-k": "r" + r.room, "aria-label": `${r.room} ${DOOR[r.is]}`, "aria-pressed": String(r === pick),
+        onclick: () => { view.room = r.room; again(); }}, r.room))))));
+    const l = pick?.lock, fact = (k, v) => [h("dt", {}, k), h("dd", {}, v)];
+    const side = h("section", {class: "side"}, !pick ? h("p", {}, "这栋楼还没有房间。") : [h("h2", {}, pick.room), h("p", {class: "soft"}, nameOf(cur.building)), h("span", {class: "tag " + pick.is}, DOOR[pick.is]),
+      l ? [h("dl", {}, fact("电池", battery(l)), fact("网关", l.phone_only ? "没有网关" : l.gateway || "—"), fact("待下发", l.pending_changes + " 条"), fact("最近通信", when(l.last_seen)), fact("主板", l.lock)),
+        h("button", {class: "main", "data-k": "door", onclick: act(() => lockDialog(l.lock))}, l.state === "bound" && !l.phone_only ? "开门、授权与维护" : "授权与维护")]
+        : h("p", {}, "这间房还没有登记门锁。安装人员在小程序里选这间房，再按门内设置键。")]);
+    page(head, figures, strip, h("div", {class: "split"}, h("section", {class: "grow"},
+      h("div", {class: "row bar"}, h("h2", {}, nameOf(cur.building)), kinds.map(k => h("button", {class: "chip" + (view.filter === k ? " on" : ""), "data-k": "c" + k, "aria-pressed": String(view.filter === k),
+        onclick: () => { view.filter = view.filter === k ? "" : k; again(); }}, h("i", {class: k}), `${DOOR[k]} ${cur.n(k)}`))),
+      !cur.listed && h("p", {class: "hint"}, "这栋楼来自以前的安装登记，只显示已装锁的房间。", ops() && h("button", {"data-k": "fix", onclick: () => buildingDialog(cur)}, "补全校区和房间")),
+      front,
+      h("div", {class: "row under"}, h("b", {}, "整栋控制"), BUILDING_ACTIONS.map(a => h("button", {class: "danger", "data-k": a[0], disabled: !cur.doors.size, onclick: act(() => runBuilding(cur, ...a))}, a[1])),
+        ops() && cur.listed && h("button", {class: "last", "data-k": "edit", onclick: () => buildingDialog(cur)}, "修改楼栋"))), side),
+    gwOff.length ? h("div", {class: "card"}, h("h2", {}, "离线网关"), table(["网关", "位置", "负责门锁", "最近在线"], gwOff.map(g => tr([g.id, `${nameOf(g.building)} ${g.floor} 层`, g.locks, when(g.last_seen)])))) : null,
     h("div", {class: "card"}, h("h2", {}, "最近告警"), eventTable(alarms.events)));
     return 10000;
   }],
 
   locks: ["门锁", async (page, arg) => {
     const all = await get("/iot/v1/locks");
-    const query = h("input", {placeholder: "楼栋、房间或主板编号"}), only = h("select", {},
+    const query = h("input", {placeholder: "校区、楼栋、房间或主板编号"}), only = h("select", {},
       [["", "全部"], ["offline", "离线"], ["low", "电量低"], ["waiting", "等待绑定"], ["pending", "有未下发的变更"]].map(([v, t]) => h("option", {value: v}, t)));
     only.value = arg || "";
     const out = h("div");
     let show = 100;
     const draw = () => {
       const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
-      const ls = all.filter(l => words.every(w => `${l.building} ${l.room} ${l.lock}`.toLowerCase().includes(w)) &&
+      const ls = all.filter(l => words.every(w => `${place(l)} ${l.building} ${l.lock}`.toLowerCase().includes(w)) &&
         ({"": true, offline: l.state === "bound" && !l.phone_only && !l.online, low: l.battery_low, waiting: l.state !== "bound", pending: l.pending_changes > 0})[only.value]);
       fill(out, h("p", {class: "soft"}, `共 ${ls.length} 把`), table(["位置", "状态", "电池", "待下发", "网关", "最近通信"], ls.slice(0, show).map(l =>
         tr([place(l), online(l), battery(l), l.pending_changes || "—", l.gateway || "—", when(l.last_seen)], () => lockDialog(l.lock).catch(e => say(e.message))))),
@@ -194,9 +366,10 @@ const PAGES = {
 
   gateways: ["网关", async page => {
     const gws = await get("/iot/v1/gateways");
-    const f = {code: h("input", {placeholder: "网关编号"}), building: h("input", {placeholder: "例如 3号楼"}), floor: h("input", {type: "number", value: 1}), position: h("input", {type: "number", value: 1}), note: h("input", {placeholder: "例如 东侧走廊"})};
+    const f = {code: h("input", {placeholder: "网关编号"}), building: places.length ? h("select", {}, [...places].sort((a, b) => byName(nameOf(a.building), nameOf(b.building))).map(b => h("option", {value: b.building}, nameOf(b.building)))) : h("input", {placeholder: "例如 3号楼"}),
+      floor: h("input", {type: "number", value: 1}), position: h("input", {type: "number", value: 1}), note: h("input", {placeholder: "例如 东侧走廊"})};
     page(h("div", {class: "card"}, h("h2", {}, "网关"), table(["网关", "位置", "状态", "负责门锁", "已连接", "最近在线", "说明"], gws.map(g => tr([g.id,
-      g.building ? `${g.building} ${g.floor} 层 ${g.position} 号位` : "未安装", g.state !== "installed" ? "库存" : g.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线"),
+      g.building ? `${nameOf(g.building)} ${g.floor} 层 ${g.position} 号位` : "未安装", g.state !== "installed" ? "库存" : g.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线"),
       g.locks, g.online_locks, when(g.last_seen), g.note || ""])))),
     ops() && h("div", {class: "card"}, h("h2", {}, "登记网关位置"), h("p", {class: "soft"}, "登记后，附近还没有绑定的门锁会按信号强弱自动选择主网关和备网关。"),
       h("div", {class: "row"}, field("编号", f.code), field("楼栋", f.building), field("楼层", f.floor), field("位置序号", f.position), field("说明", f.note),
@@ -218,7 +391,7 @@ const PAGES = {
     const door = doorSelect(locks, "phone-doors"), uid = h("input", {inputmode: "numeric", placeholder: "用户号"}), until = h("input", {type: "datetime-local"}),
       holder = h("select", {}, Object.entries(HOLDER).map(([v, t]) => h("option", {value: v}, t)));
     page(h("div", {class: "card"}, h("h2", {}, "批量授权"),
-      h("p", {class: "soft"}, "这里供联调和应急使用，日常名单由宿管平台或第三方通过接口提交。每行一条，表头固定，时间要带时区。只要有一行不对，整份都不会提交。"),
+      h("p", {class: "soft"}, "这里供联调和应急使用，日常名单由宿管平台或第三方通过接口提交。每行一条，表头固定，时间要带时区。只要有一行不对，整份都不会提交。building 填楼栋的对接编号，在“修改楼栋”里能看到。"),
       h("p", {}, h("code", {}, HEAD)), h("div", {class: "row"}, file), text,
       h("div", {class: "row"}, btn("检查并提交", async () => {
         fill(result);
@@ -257,27 +430,6 @@ const PAGES = {
     type.onchange = () => load().catch(e => say(e.message));
     page(h("div", {class: "card"}, h("h2", {}, "开门、告警与设备记录"), h("div", {class: "row"}, type, btn("刷新", () => load())), out, more));
     await load();
-  }],
-
-  building: ["楼栋控制", async page => {
-    const locks = await get("/iot/v1/locks");
-    const names = [...new Set(locks.map(l => l.building))].sort((a, b) => a.localeCompare(b, "zh-CN", {numeric: true}));
-    const sel = h("select", {}, names.map(n => h("option", {value: n}, n))), out = h("div");
-    const run = (action, title, text) => btn(title, async () => {
-      const b = sel.value;
-      if (!b || !(await confirmBox(title, `${b}：${text}`, b))) return;
-      const op = await post(`/iot/v1/buildings/${encodeURIComponent(b)}/${action}`);
-      for (let i = 0; i < 20 && out.isConnected; i++) {
-        const s = await get("/iot/v1/operations/" + op.operation_id);
-        fill(out, h("h3", {}, `${title}：${s.confirmed} / ${s.total} 把已确认`),
-          op.no_gateway.length ? h("p", {class: "bad"}, "没有网关、要派人处理的房间：" + op.no_gateway.join("、")) : "",
-          s.unconfirmed.length ? table(["还没确认的房间", "状态"], s.unconfirmed.map(x => tr([x.room, [x.status, x.result, x.reason].filter(Boolean).join(" ")]))) : h("p", {class: "good"}, "✓ 联网门锁全部确认"));
-        if (!s.unconfirmed.length) break;
-        await nap(2000);
-      }
-    }, "danger");
-    page(h("div", {class: "card"}, h("h2", {}, "整栋控制"), h("p", {class: "soft"}, "平台逐把门锁下发并列出没有确认的房间。离线门锁收不到指令，要派人到场。"),
-      h("div", {class: "row"}, field("楼栋", sel), run("emergency-open", "紧急全开", "所有联网门锁会打开并保持常开，直到解除。"), run("lockdown", "整栋封锁", "普通用户将不能从外面开门，直到解除。"), run("release", "解除", "恢复正常开门。")), out));
   }],
 
   people: ["微信与工单", async page => {
@@ -459,12 +611,22 @@ async function lockDialog(id) {
 }
 
 async function open(name, arg) {
-  tab = name; clearTimeout(timer);
+  tab = name; clearTimeout(timer); document.body.dataset.page = name;
   const mine = ++turn;
   drawNav();
   try {
-    const again = await PAGES[name][1]((...kids) => { if (mine === turn) $("page").replaceChildren(...kids.filter(Boolean)); }, arg);
-    if (again && mine === turn) timer = setTimeout(() => { if (mine === turn && !document.hidden) open(name, arg); else if (mine === turn) timer = setTimeout(() => open(name, arg), again); }, again);
+    const known = await get("/iot/v1/buildings");
+    if (mine !== turn) return;
+    places = known;
+    const again = await PAGES[name][1]((...kids) => {
+      if (mine !== turn) return;
+      const at = $("page").contains(document.activeElement) ? document.activeElement.dataset.k : ""; // stay on the same button
+      $("page").replaceChildren(...kids.filter(Boolean));
+      if (at) $("page").querySelector(`[data-k="${CSS.escape(at)}"]`)?.focus({preventScroll: true});
+    }, arg);
+    // What was picked meanwhile is in view, so a refresh takes no argument.
+    const refresh = () => { if (mine !== turn) return; if (document.hidden) timer = setTimeout(refresh, again); else open(name); };
+    if (again && mine === turn) timer = setTimeout(refresh, again);
   } catch (e) {
     if (mine !== turn) return;
     if (e.status === 401) return login("密钥无效或已停用");

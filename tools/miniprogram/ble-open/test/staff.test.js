@@ -80,6 +80,30 @@ const reset = () => { calls = []; beeps = []; opened = ''; };
   assert.deepStrictEqual(called('/mobile/v1/staff/install').map(c => c[1]),
     [{ lock: MINE, proof: 'proof-' + MINE, building: 'B1', floor: 2, room: '201', phone_only: false }]);
 
+  // With a building list the room is picked, not typed, and only free ones.
+  answers['/mobile/v1/staff/buildings'] = [
+    { building: 'B9', name: 'B9', listed: false, floors: [], taken: [] },
+    { building: '东校区 1号楼', campus: '东校区', name: '1号楼', listed: true, taken: ['201'], floors: [{ floor: 1, rooms: ['101'] }, { floor: 2, rooms: ['201', '202', '203'] }] }];
+  reset();
+  await s.choose(tap({ id: 'install' }));
+  assert.strictEqual(s.data.building, ''); // B1 from last time is not on the list
+  s.pickBuilding({ detail: { value: '1' } });
+  s.pickFloor({ detail: { value: '1' } });
+  assert.deepStrictEqual(s.data.freeRooms, ['202', '203']);
+  s.pickFree({ detail: { value: '0' } });
+  await s.install();
+  assert.strictEqual(s.data.error, false, s.data.status);
+  const sent = called('/mobile/v1/staff/install')[0][1];
+  assert.deepStrictEqual([sent.building, sent.floor, sent.room], ['东校区 1号楼', 2, '202']);
+  assert.deepStrictEqual([s.data.room, s.data.freeRooms], ['', ['203']]);
+  s.pickBuilding({ detail: { value: '0' } }); // not completed yet: typed as before
+  assert.deepStrictEqual([s.data.building, s.data.floors], ['B9', []]);
+  delete answers['/mobile/v1/staff/buildings'];
+  s = page('pages/staff/staff.js');
+  s.onLoad(); await settle(s);
+  await s.choose(tap({ id: 'install' }));
+  Object.assign(s.data, { building: 'B1', floor: '2' });
+
   // None of them is it: nothing is registered.
   reset(); pressed = [NEAR]; s.data.room = '202';
   await s.install();

@@ -22,6 +22,10 @@ func (f *Fleet) InstallGateway(eui uint64, building string, floor, position int,
 		f.mu.Unlock()
 		return Device{}, errors.New("gateway not registered (import the factory file first)")
 	}
+	if err := f.place(building, floor, ""); err != nil {
+		f.mu.Unlock()
+		return Device{}, err
+	}
 	d.Building, d.Floor, d.Position, d.Note = building, floor, position, note
 	if d.State == StateRegistered {
 		d.InstalledAt = f.cfg.Now().UTC()
@@ -63,6 +67,10 @@ func (f *Fleet) InstallLock(eui uint64, building string, floor int, room string,
 			f.mu.Unlock()
 			return Device{}, fmt.Errorf("lock already bound to %s-%s: unbind it first", d.Building, d.Room)
 		}
+	}
+	if err := f.place(building, floor, room); err != nil {
+		f.mu.Unlock()
+		return Device{}, err
 	}
 	var changed []string
 	for _, o := range f.devs {

@@ -50,7 +50,7 @@
   <section id="lockForm" class="hidden">
     <h2>2. 门锁装在哪个房间</h2>
     <div class="row">
-      <div><label>楼栋</label><input id="lBuilding" inputmode="numeric"></div>
+      <div><label>楼栋</label><input id="lBuilding" list="buildings"></div>
       <div><label>楼层</label><input id="lFloor" inputmode="numeric"></div>
       <div><label>房间号</label><input id="lRoom" inputmode="numeric" placeholder="如 305"></div>
     </div>
@@ -60,7 +60,7 @@
   <section id="gwForm" class="hidden">
     <h2>2. 网关装在哪里</h2>
     <div class="row">
-      <div><label>楼栋</label><input id="gBuilding" inputmode="numeric"></div>
+      <div><label>楼栋</label><input id="gBuilding" list="buildings"></div>
       <div><label>楼层</label><input id="gFloor" inputmode="numeric"></div>
       <div><label>位置序号</label><input id="gPos" inputmode="numeric" placeholder="从楼梯口起 1、2…"></div>
     </div>
@@ -68,6 +68,7 @@
     <button class="primary" onclick="install('gateway')">确认安装</button>
   </section>
 
+  <datalist id="buildings"></datalist>
   <div id="result"></div>
 
   <section>
@@ -83,7 +84,7 @@ let current = null, stream = null;
 const remember = ["lBuilding","lFloor","gBuilding","gFloor"];
 remember.forEach(k => { const v = localStorage.getItem("inst."+k); if (v) $(k).value = v; });
 $("token").value = localStorage.getItem("inst.token") || "";
-function saveToken(){ localStorage.setItem("inst.token", $("token").value.trim()); $("tokenBox").classList.add("hidden"); }
+function saveToken(){ localStorage.setItem("inst.token", $("token").value.trim()); $("tokenBox").classList.add("hidden"); buildings(); }
 
 async function api(method, path, body){
   const r = await fetch(path, {method, headers: {"Content-Type":"application/json", "X-Install-Token": localStorage.getItem("inst.token")||""},
@@ -93,6 +94,14 @@ async function api(method, path, body){
   if (!r.ok) throw new Error(t.trim() || r.statusText);
   return JSON.parse(t);
 }
+// The platform's building list, if it has one.
+async function buildings(){
+  try {
+    const list = await api("GET", "/mobile/v1/staff/buildings");
+    $("buildings").replaceChildren(...list.map(b => { const o = document.createElement("option"); o.value = b.building; o.label = [b.campus, b.name].filter(Boolean).join(" "); return o; }));
+  } catch { /* typed by hand */ }
+}
+if (localStorage.getItem("inst.token")) buildings();
 function show(el, ok, text){ el.innerHTML = '<div class="msg '+(ok?'ok':'bad')+'"></div>'; el.firstChild.textContent = text; }
 
 // label content: "SL1:L:<eui>" (lock) or "SL1:G:<eui>" (gateway)
@@ -104,7 +113,7 @@ async function lookup(code){
     const r = await api("GET", "/api/fleet/devices/"+encodeURIComponent(code));
     current = r.device;
     const d = current, isLock = d.kind === "lock";
-    let where = d.building ? (isLock ? d.building+" 栋 "+d.room : d.building+" 栋 "+d.floor+" 层 位置 "+d.position) : "未安装";
+    let where = d.building ? (isLock ? d.building+" "+d.room : d.building+" "+d.floor+" 层 位置 "+d.position) : "未安装";
     $("dev").innerHTML = "";
     const rows = [["类型", isLock ? "门锁" : "网关"], ["编号", d.eui], ["型号", d.model||"-"], ["状态", stateName(d.state)], ["位置", where]];
     if (isLock && d.primary) rows.push(["网关", d.primary + (d.backup ? "（备：" + d.backup + "）" : "")]);
@@ -129,10 +138,10 @@ async function install(kind){
       else throw e;
     }
     const text = kind === "lock"
-      ? "门锁已登记到 " + d.building + " 栋 " + d.room + "。" + (d.primary ? "主网关 " + d.primary + (d.backup ? "，备网关 " + d.backup : "") + "，门锁连上后自动绑定。" : "这栋楼还没有已安装的网关，网关装好后自动分配。")
-      : "网关 " + d.id + " 已登记到 " + d.building + " 栋 " + d.floor + " 层 位置 " + d.position + "。";
+      ? "门锁已登记到 " + d.building + " " + d.room + "。" + (d.primary ? "主网关 " + d.primary + (d.backup ? "，备网关 " + d.backup : "") + "，门锁连上后自动绑定。" : "这栋楼还没有已安装的网关，网关装好后自动分配。")
+      : "网关 " + d.id + " 已登记到 " + d.building + " " + d.floor + " 层 位置 " + d.position + "。";
     show($("result"), true, text);
-    const li = document.createElement("li"); li.textContent = (kind === "lock" ? "门锁 " + d.building + "-" + d.room : "网关 " + d.building + "栋" + d.floor + "层#" + d.position) + "  " + d.eui;
+    const li = document.createElement("li"); li.textContent = (kind === "lock" ? "门锁 " + d.building + "-" + d.room : "网关 " + d.building + " " + d.floor + "层#" + d.position) + "  " + d.eui;
     $("done").prepend(li);
     $("lockForm").classList.add("hidden"); $("gwForm").classList.add("hidden"); $("code").value = ""; $("dev").innerHTML = ""; current = null;
   } catch (e) { show($("result"), false, e.message); }

@@ -24,6 +24,7 @@ const ask = (title, content, confirmText, cancelText = '取消', danger = false)
 
 Page({
   data: { configured, busy: false, status: '', error: false, name: '', actions: [], action: '', title: '',
+    buildings: [], buildingName: '', floors: [], freeRooms: [],
     typed: '', building: '', floor: '', room: '', phoneOnly: false,
     query: '', rooms: [], more: false, picked: null, oldDead: false, reason: '', keepPanel: true },
 
@@ -70,7 +71,8 @@ Page({
     const action = ALL.find(a => a.id === e.currentTarget.dataset.id);
     this.setData({ action: action.id, title: action.name, picked: null, query: '', oldDead: false, reason: '',
       keepPanel: true, status: '', error: false, rooms: [], more: false });
-    if (action.id !== 'install') this.loadRooms();
+    if (action.id === 'install') return this.loadBuildings();
+    this.loadRooms();
   },
   back() { this.setData({ action: '', title: '', picked: null, status: '', error: false }); },
 
@@ -93,11 +95,38 @@ Page({
   },
   pickRoom(e) { this.setData({ picked: this.data.rooms[e.currentTarget.dataset.index], status: '', error: false }); },
 
+  // The platform's list of buildings. A platform without one, or without this
+  // interface, leaves the fields to be typed.
+  async loadBuildings() {
+    let list;
+    try { list = await this.api('GET', '/mobile/v1/staff/buildings'); } catch (error) { return; }
+    if (this.closed || !Array.isArray(list) || !list.some(b => b.listed)) return;
+    this.plan = list;
+    this.setData({ buildings: list.map(b => ({ id: b.building, label: [b.campus, b.name].filter(Boolean).join(' ') })) });
+    this.useBuilding(list.find(b => b.building === this.data.building));
+  },
+  useBuilding(b) {
+    if (!b) return this.setData({ building: '', buildingName: '', floor: '', room: '', floors: [], freeRooms: [] });
+    const floors = b.listed ? b.floors.map(f => String(f.floor)) : [];
+    const floor = !b.listed || floors.includes(String(this.data.floor)) ? String(this.data.floor) : '';
+    this.setData({ building: b.building, buildingName: [b.campus, b.name].filter(Boolean).join(' '), floors, floor });
+    this.useFloor();
+  },
+  useFloor() {
+    const b = (this.plan || []).find(x => x.building === this.data.building);
+    const f = b && b.listed && b.floors.find(x => String(x.floor) === String(this.data.floor));
+    this.setData({ room: '', freeRooms: f ? f.rooms.filter(r => !b.taken.includes(r)) : [] });
+  },
+  pickBuilding(e) { this.useBuilding(this.plan[Number(e.detail.value)]); },
+  pickFloor(e) { this.setData({ floor: this.data.floors[Number(e.detail.value)] }); this.useFloor(); },
+  pickFree(e) { this.setData({ room: this.data.freeRooms[Number(e.detail.value)] }); },
+
   // Installing: the room comes from the form, the lock from its button.
   install() {
     return this.run(async () => {
       const building = this.data.building.trim();
       const room = this.data.room.trim();
+      const where = this.data.buildingName || building;
       const floor = Number(this.data.floor);
       if (!building || !room || !Number.isInteger(floor) || floor === 0) throw new Error('请填写楼栋、楼层和房间');
       const progress = status => { if (!this.closed) this.setData({ status }); };
@@ -118,7 +147,7 @@ Page({
         progress, stopped: () => this.closed,
         challenge: lock => this.api('POST', '/mobile/v1/staff/field', { lock }),
         prove: (device, question) => ble.prove(device, question, () => {}),
-        confirm: eui => ask('是这把锁响了吗？', building + ' ' + room + ' · 主板尾号 ' + eui.slice(-8) +
+        confirm: eui => ask('是这把锁响了吗？', where + ' ' + room + ' · 主板尾号 ' + eui.slice(-8) +
           '。目标门锁会响一声并亮绿灯。', '是这把', '不是'),
       });
       if (this.closed) return;
@@ -129,12 +158,15 @@ Page({
           { lock: chosen.eui, proof: chosen.proof, building, floor, room, phone_only: this.data.phoneOnly });
       } catch (error) {
         if (/occupied/.test(error.detail || '')) throw new Error('这个房间已经有门锁，换主板请用“更换主板”');
+        if (/building list/.test(error.detail || '')) throw new Error('楼栋清单里没有这个房间，请重新选择或联系管理员');
         throw error;
       }
       wx.setStorageSync(PLACE, { building, floor: this.data.floor });
-      this.setData({ room: '' });
+      const listed = (this.plan || []).find(b => b.building === building);
+      if (listed) listed.taken.push(room);
+      this.useFloor();
       if (done.next) return this.open(Object.assign({ proven: true }, done.next));
-      progress(building + ' ' + room + ' 已登记。' + (done.gateway ? '网关正在自动绑定' : '附近网关上线后会自动绑定') + '，可以装下一把');
+      progress(where + ' ' + room + ' 已登记。' + (done.gateway ? '网关正在自动绑定' : '附近网关上线后会自动绑定') + '，可以装下一把');
     });
   },
 

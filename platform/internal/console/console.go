@@ -112,6 +112,7 @@ type GatewayView struct {
 
 type Console struct {
 	Tenant       string
+	Site         string // name of the school, for people
 	Reg          Registry
 	Svc          *dispatch.Service
 	Sim          *SimCtl

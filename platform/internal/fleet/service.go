@@ -43,6 +43,9 @@ func (f *Fleet) InstallPhone(lock uint64, building string, floor int, room strin
 	if building == "" || room == "" || floor == 0 || d == nil || d.Kind != KindLock || d.State != StateRegistered || d.HeldUntil.After(f.cfg.Now()) {
 		return Device{}, errors.New("need a registered spare lock and a room")
 	}
+	if err := f.place(building, floor, room); err != nil {
+		return Device{}, err
+	}
 	for _, x := range f.devs {
 		if x.Kind == KindLock && x.Building == building && x.Room == room {
 			return Device{}, errors.New("room occupied")

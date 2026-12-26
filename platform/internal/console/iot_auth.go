@@ -141,7 +141,7 @@ func noteBody(h http.Handler) http.Handler {
 
 func (a *iotAPI) whoami(w http.ResponseWriter, r *http.Request) {
 	p := caller(r)
-	writeJSON(w, 200, map[string]string{"name": p.Name, "role": p.Role, "tenant": a.c.Tenant})
+	writeJSON(w, 200, map[string]string{"name": p.Name, "role": p.Role, "tenant": a.c.Tenant, "site": a.c.Site})
 }
 
 func (a *iotAPI) keyCreate(w http.ResponseWriter, r *http.Request) {

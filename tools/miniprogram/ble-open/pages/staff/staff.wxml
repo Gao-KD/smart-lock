@@ -19,11 +19,20 @@
 
   <view class="panel" wx:elif="{{action === 'install'}}">
     <view class="label">楼栋</view>
-    <input class="field" maxlength="32" placeholder="例如 3号楼" value="{{building}}" data-field="building" bindinput="input" />
+    <picker wx:if="{{buildings.length}}" mode="selector" range="{{buildings}}" range-key="label" bindchange="pickBuilding">
+      <view class="field pick">{{buildingName || '请选择楼栋'}}</view>
+    </picker>
+    <input wx:else class="field" maxlength="32" placeholder="例如 3号楼" value="{{building}}" data-field="building" bindinput="input" />
     <view class="label">楼层</view>
-    <input class="field" maxlength="4" placeholder="例如 2，地下一层填 -1" value="{{floor}}" data-field="floor" bindinput="input" />
+    <picker wx:if="{{floors.length}}" mode="selector" range="{{floors}}" bindchange="pickFloor">
+      <view class="field pick">{{floor ? floor + ' 层' : '请选择楼层'}}</view>
+    </picker>
+    <input wx:else class="field" maxlength="4" placeholder="例如 2，地下一层填 -1" value="{{floor}}" data-field="floor" bindinput="input" />
     <view class="label">房间</view>
-    <input class="field" maxlength="32" placeholder="例如 201" value="{{room}}" data-field="room" bindinput="input" />
+    <picker wx:if="{{floors.length}}" mode="selector" range="{{freeRooms}}" bindchange="pickFree" disabled="{{!freeRooms.length}}">
+      <view class="field pick">{{room || (floor && !freeRooms.length ? '这一层都已装锁' : '请选择房间')}}</view>
+    </picker>
+    <input wx:else class="field" maxlength="32" placeholder="例如 201" value="{{room}}" data-field="room" bindinput="input" />
     <view class="row"><view>这里没有网关，只用手机开门</view><switch color="#096c59" checked="{{phoneOnly}}" data-field="phoneOnly" bindchange="toggle" /></view>
     <view class="desc">短按门锁室内侧的设置键，再点下面的按钮。找到的锁会响一声。</view>
     <button class="main" loading="{{busy}}" disabled="{{busy}}" bindtap="install">{{busy ? '处理中' : '按设置键找锁'}}</button>
