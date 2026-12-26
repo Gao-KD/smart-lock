@@ -101,6 +101,7 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	route("GET /iot/v1/locks", a.locks, both...)
 	route("GET /iot/v1/locks/{lock}", a.device, both...)
 	route("GET /iot/v1/gateways", a.gateways, both...)
+	route("GET /iot/v1/buildings", a.buildingList, both...)
 	route("POST /iot/v1/access", a.access, both...)
 	route("GET /iot/v1/jobs", a.jobs, both...)
 	route("GET /iot/v1/jobs/{id}", a.job, both...)
@@ -115,6 +116,9 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	route("DELETE /iot/v1/locks/{lock}/users/{user}/phone", a.revoke, both...)
 
 	// Running the devices.
+	route("POST /iot/v1/buildings", a.buildingAdd, roleOperator)
+	route("PUT /iot/v1/buildings/{building}", a.buildingSet, roleOperator)
+	route("DELETE /iot/v1/buildings/{building}", a.buildingDelete, roleOperator)
 	route("POST /iot/v1/locks/{lock}/work-orders", a.ticket, roleOperator, roleTech, roleInstaller)
 	route("POST /iot/v1/locks/{lock}/panel-replaced", a.panelReplaced, roleOperator)
 	route("POST /iot/v1/locks/{lock}/config", a.config, roleOperator)
@@ -153,6 +157,7 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	crew := []string{roleOperator, roleTech, roleInstaller}
 	route("GET /mobile/v1/staff/me", a.whoami, crew...)
 	route("GET /mobile/v1/staff/rooms", a.staffRooms, crew...)
+	route("GET /mobile/v1/staff/buildings", a.staffBuildings, crew...)
 	route("POST /mobile/v1/staff/boards", a.staffBoards, crew...)
 	route("POST /mobile/v1/staff/field", a.staffField, crew...)
 	route("POST /mobile/v1/staff/install", a.staffInstall, crew...)
@@ -196,7 +201,11 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 		case "/iot/v1/access":
 			r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
 		default:
-			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+			limit := int64(16 << 10)
+			if strings.HasPrefix(r.URL.Path, "/iot/v1/buildings") {
+				limit = 128 << 10 // a thousand rooms
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		mux.ServeHTTP(w, r)
 	}), nil

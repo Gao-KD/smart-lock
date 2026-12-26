@@ -45,6 +45,7 @@ func main() {
 	embedded := flag.String("embedded-broker", "", "run an embedded MQTT broker on this address (e.g. :1883)")
 	locksim := flag.String("locksim", "127.0.0.1:9200", "locksim control address (empty: no simulator)")
 	tenant := flag.String("tenant", "school-demo", "tenant (school) id")
+	site := flag.String("site", "", "-iot: name of the school or campus shown on the operations page (default: the tenant id)")
 	building := flag.Int("building", 1, "building number")
 	floors := flag.Int("floors", 12, "floors")
 	rooms := flag.Int("rooms", 30, "rooms per floor")
@@ -111,6 +112,10 @@ func main() {
 	}
 	svc := dispatch.New(cfg, reg, console.Sealer{Fleet: fl, FleetOnly: *iot}, pub)
 	con := console.New(*tenant, layout, svc, *offline)
+	con.Site = *site
+	if con.Site == "" {
+		con.Site = *tenant
+	}
 	con.Reg = reg // one route table for dispatch and console
 	con.FleetOpt.InstallToken = *installToken
 	if *importKey != "" {

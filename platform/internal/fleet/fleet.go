@@ -137,6 +137,7 @@ type Fleet struct {
 	cfg              Config
 	mu               sync.Mutex
 	devs             map[uint64]*Device
+	plan             []Building // plan.go
 	gwByID           map[string]uint64
 	rssi             map[uint64]map[string]obs // lock -> gateway id -> last report
 	version          uint64
@@ -144,10 +145,11 @@ type Fleet struct {
 }
 
 type fileFormat struct {
-	Tenant   string    `json:"tenant,omitempty"`
-	Reserved uint32    `json:"reserved,omitempty"`
-	Version  uint64    `json:"version"`
-	Devices  []*Device `json:"devices"`
+	Tenant   string     `json:"tenant,omitempty"`
+	Reserved uint32     `json:"reserved,omitempty"`
+	Version  uint64     `json:"version"`
+	Plan     []Building `json:"buildings,omitempty"`
+	Devices  []*Device  `json:"devices"`
 }
 
 // Open loads the registry (a missing file is an empty registry).
@@ -184,7 +186,7 @@ func Open(cfg Config) (*Fleet, error) {
 			if ff.Tenant != "" && ff.Tenant != cfg.Tenant {
 				return nil, errors.New("fleet belongs to another tenant")
 			}
-			f.version = ff.Version
+			f.version, f.plan = ff.Version, ff.Plan
 			f.reserved, f.nextID = ff.Reserved, ff.Reserved
 			for _, d := range ff.Devices {
 				f.devs[d.eui()] = d
@@ -280,7 +282,7 @@ func (f *Fleet) save() error {
 	if f.cfg.Path == "" {
 		return nil
 	}
-	ff := fileFormat{Version: f.version, Tenant: f.cfg.Tenant, Reserved: f.reserved}
+	ff := fileFormat{Version: f.version, Tenant: f.cfg.Tenant, Reserved: f.reserved, Plan: f.plan}
 	for _, d := range f.devs {
 		ff.Devices = append(ff.Devices, d)
 	}
