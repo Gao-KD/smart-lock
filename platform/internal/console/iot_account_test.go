@@ -336,4 +336,3 @@ func TestIoTAssignedOrder(t *testing.T) {
 	}
 	t.Fatal("no audit entry names the person")
 }
-

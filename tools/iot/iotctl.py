@@ -84,6 +84,8 @@ def parse(file):
                     require(not row["index"] and re.fullmatch(r"(?:[0-9a-fA-F]{2}){4,10}", row["uid"])
                             and len(row["uid"]) in (8, 14, 20), "卡 UID 须为 4/7/10 字节十六进制")
                     body["uid"] = row["uid"]
+                elif kind == "phone":  # a student; other roles are set on the operator page
+                    require(not row["uid"] and not row["index"], "手机授权不填 UID 和索引")
                 else:
                     require(kind in ("fingerprint", "face") and not row["uid"], "凭证类型或索引无效")
                     body["index"] = number(row["index"], 0, 65535)

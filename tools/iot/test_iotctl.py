@@ -27,6 +27,14 @@ class Integration(TestCase):
             with self.assertRaises(ValueError):
                 cli.api()
 
+    def test_phone(self):
+        head = ",".join(cli.FIELDS) + "\n"
+        row = "p-1,5a00000000010101,grant,45,phone,{},,2035-07-01T12:00:00+08:00\n"
+        body = cli.parse(io.StringIO(head + row.format("")))[0][2]
+        self.assertEqual(body, {"action": "grant", "user_id": 45, "kind": "phone", "valid_to": "2035-07-01T12:00:00+08:00"})
+        with self.assertRaises(ValueError):
+            cli.parse(io.StringIO(head + row.format("aabbccdd")))
+
     def run_batch(self, answers, wait=1):
         def call(method, path, body=None, key=None):
             calls.append((method, path, key))

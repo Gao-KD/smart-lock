@@ -408,7 +408,7 @@ async function jobDialog(id) {
     try {
       const j = await get("/iot/v1/jobs/" + id);
       fill(body, h("p", {}, progress(j)), j.items.length ? table(["位置", "操作", "用户号", "类型", "凭证", "状态"], j.items.map(x => tr([place(x), ACTION[x.action], x.user_id || "—", KIND[x.kind] || "—", HOLDER[x.credential] || x.credential || "—",
-        (OP[x.state] || x.state) + (x.lock_result ? "：" + (RESULT[x.lock_result] || x.lock_result) : "")]))) : h("p", {class: "soft"}, "全部由门锁确认。"));
+        (OP[x.state] || x.state) + (x.lock_result ? "：" + (RESULT[x.lock_result] || x.lock_result) : "")]))) : h("p", {class: "soft"}, "全部完成。门卡、密码、指纹和人脸已由门锁确认，手机授权由平台直接生效。"));
       if (j.done) break;
     } catch (e) { fill(body, h("p", {class: "bad"}, e.message)); }
     await nap(2000);
