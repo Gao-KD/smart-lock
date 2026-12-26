@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -114,7 +115,7 @@ func (c *Console) gatewayName(gwEUI uint64) string {
 func (c *Console) onOpsUplink(eui uint64, m *slp.AppMsg) {
 	c.ops.mu.Lock()
 	d := c.ops.device(eui)
-	touched := false
+	touched, had := false, d.FwVer
 	var bindings []BindingView
 	cfg := map[string]int{}
 	for _, t := range m.TLV {
@@ -208,7 +209,13 @@ func (c *Console) onOpsUplink(eui uint64, m *slp.AppMsg) {
 			d.Bound, d.Bindings = &f, nil
 		}
 	}
+	now := d.FwVer
 	c.ops.mu.Unlock()
+	if now != had && c.iot != nil {
+		if err := c.iot.st.SetFirmware(eui, now); err != nil {
+			log.Printf("iot store: %v", err)
+		}
+	}
 	if unbound && c.Reg.Fleet != nil && c.Reg.Fleet.HasLock(eui) {
 		c.Reg.Fleet.Unbound(eui) // back to install mode: bind again from the install page
 		c.AddEvent(eui, "cmd", "恢复出厂完成，门锁回到待绑定状态")

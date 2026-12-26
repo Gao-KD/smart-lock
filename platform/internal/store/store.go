@@ -38,6 +38,7 @@ var (
 	bPhone  = []byte("phones")    // user | lock -> key in grants, KindPhone only
 	bWeChat = []byte("wechat")    // user -> Binding
 	bWhoIs  = []byte("wechat_of") // identity -> user
+	bFW     = []byte("firmware")  // lock -> version it reported last
 )
 
 // Event is one line of the feed. Seq only grows and is never reused, so an
@@ -105,7 +106,7 @@ func Open(path string, secret []byte) (*Store, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bEvents, bEvLock, bSeen, bAudit, bKeys, bJobs, bIdem, bOps, bOpen, bJobOps, bGrants, bPhone, bWeChat, bWhoIs} {
+		for _, b := range [][]byte{bEvents, bEvLock, bSeen, bAudit, bKeys, bJobs, bIdem, bOps, bOpen, bJobOps, bGrants, bPhone, bWeChat, bWhoIs, bFW} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -425,6 +426,17 @@ func (s *Store) DeleteKey(id string) (bool, error) {
 		return nil
 	})
 	return found, err
+}
+
+// SetFirmware keeps the version a lock reported: it does so only now and then.
+func (s *Store) SetFirmware(lock uint64, version string) error {
+	return s.db.Update(func(tx *bolt.Tx) error { return tx.Bucket(bFW).Put(k64(lock), []byte(version)) })
+}
+
+func (s *Store) Firmware(f func(lock uint64, version string)) error {
+	return s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bFW).ForEach(func(k, v []byte) error { f(binary.BigEndian.Uint64(k), string(v)); return nil })
+	})
 }
 
 // ---- retention ----

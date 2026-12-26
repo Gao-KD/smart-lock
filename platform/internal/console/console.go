@@ -124,6 +124,7 @@ type Console struct {
 	// BrokerUp tells the credential queue whether publishing makes sense.
 	BrokerUp func() bool
 	iot      *iotAPI
+	HQ       *HQLink // reports to the head office console, nil = none
 	// KeepEvents: how long events, audit entries and finished jobs are kept.
 	KeepEvents time.Duration
 
