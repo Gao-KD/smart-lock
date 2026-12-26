@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>门禁运维台</title>
+  <link rel="stylesheet" href="./ops.css">
+  <script type="module" src="./ops.js"></script>
+</head>
+<body>
+  <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="brand" viewBox="0 0 36 36">
+      <rect width="36" height="36" rx="10" fill="#08776c"/>
+      <path d="M8 28V9l13-3v22m0-16h7v16" fill="none" stroke="white" stroke-width="2.5" stroke-linejoin="round"/>
+      <circle cx="16.5" cy="19" r="1.6" fill="#8eecd1"/>
+    </symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 11a9 9 0 1 0-2 7M21 4v7h-7"/></symbol>
+    <symbol id="exit" viewBox="0 0 24 24"><path d="M11 4H4v16h7m-1-8h11m-5-5 5 5-5 5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M3 15v5h18v-5M12 15V3M7 8l5-5 5 5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="door" viewBox="0 0 24 24"><path d="M5 21V3h14v18M2 21h20M14 12h1"/></symbol>
+    <symbol id="radio" viewBox="0 0 24 24"><path d="M4 13a11 11 0 0 1 16 0M1 9a15 15 0 0 1 22 0M7 17a7 7 0 0 1 10 0"/><circle cx="12" cy="20" r="1"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="M4 13l5 5 11-12"/></symbol>
+  </svg>
+  <main id="login">
+    <section class="entry">
+      <div class="intro">
+        <div class="brand"><svg aria-hidden="true"><use href="#brand"/></svg>门禁运维台</div>
+        <h1>校园门禁管理</h1>
+        <p>管理楼栋设备、人员授权与现场维修。</p>
+        <svg class="campus" viewBox="0 0 450 200" fill="none" aria-hidden="true">
+          <defs>
+            <pattern id="windows" width="27" height="23" patternUnits="userSpaceOnUse">
+              <path d="M5 5h13v11H5zM11 5v11" stroke="#78b5ac"/>
+            </pattern>
+          </defs>
+          <circle cx="360" cy="51" r="26" fill="#f1d18d"/>
+          <g stroke="#81c9b9" stroke-width="1.5" stroke-linejoin="round">
+            <path d="M0 176h450M35 176v-60h45M80 176V62l81-32 81 32v114M242 86h144v90M242 74h109v12M80 70h162"/>
+            <path d="M89 74h145v63H89zm163 18h127v69H252z" fill="url(#windows)" stroke="none"/>
+            <path d="M128 176v-31h66v31M161 145v31M117 145h87M0 190h221m18 0h180"/>
+            <circle cx="161" cy="53" r="10"/><path d="M161 46v7l5 2"/>
+            <path d="M383 156q-5-55 12-55t12 55q-10 16-24 0zM395 145v31M43 149q-5-58 11-58t11 58q-9 15-22 0zM54 137v39" fill="#124742"/>
+          </g>
+        </svg>
+      </div>
+      <form id="access" autocomplete="off">
+        <h2>运维员登录</h2>
+        <p>仅限已获授权的运维人员使用</p>
+        <label>运维令牌<input type="password" id="secret" placeholder="输入 SL_OPS_TOKEN" required autocomplete="off" spellcheck="false"></label>
+        <button class="primary" type="submit">进入运维台</button>
+        <small>令牌仅保留在当前页面，刷新或退出后清除。</small>
+        <p id="login-error" class="error" role="alert"></p>
+        <noscript>请启用 JavaScript 后使用运维台。</noscript>
+      </form>
+    </section>
+  </main>
+  <div id="workspace" hidden>
+    <header><div class="wrap">
+      <div class="brand"><svg aria-hidden="true"><use href="#brand"/></svg>门禁运维台</div>
+      <nav aria-label="管理模块">
+        <button data-view="fleet">设备台账</button>
+        <button data-view="access">门禁授权</button>
+        <button data-view="jobs">维修工单</button>
+        <button data-view="accounts">微信绑定</button>
+      </nav>
+      <div class="tools">
+        <small id="asof"></small>
+        <button id="reload" aria-label="刷新数据" title="刷新数据"><svg><use href="#refresh"/></svg></button>
+        <button id="logout"><svg><use href="#exit"/></svg>退出</button>
+      </div>
+    </div></header>
+    <main class="wrap">
+      <div class="heading">
+        <div><h1 id="title"></h1><p id="subtitle"></p></div>
+        <div id="actions"></div>
+      </div>
+      <div id="notice" role="status"></div>
+      <section class="summary" id="stats" aria-label="概览"></section>
+      <section class="panel" aria-label="数据列表">
+        <div id="filters"></div>
+        <div class="scroll"><table>
+          <thead id="head"></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+        <div id="pager"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <form id="editor" autocomplete="off">
+      <div class="bar"><h2 id="dialog-title"></h2><button type="button" aria-label="关闭" id="close"><svg><use href="#close"/></svg></button></div>
+      <div id="fields"></div>
+      <p id="form-error" class="error" role="alert"></p>
+      <footer><button type="button" id="cancel">取消</button><button type="submit" id="submit" class="primary">保存</button></footer>
+    </form>
+  </dialog>
+</body>
+</html>

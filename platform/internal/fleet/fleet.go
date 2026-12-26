@@ -271,7 +271,51 @@ func (f *Fleet) save() error {
 	if err != nil {
 		return err
 	}
-	tmp := f.cfg.Path + ".tmp"
+	return writeAtomic(f.cfg.Path, b)
+}
+
+// LoadAccess and SaveAccess keep school identity bindings and authorisations
+// separate from the factory registry. The KEK never leaves the fleet package.
+func (f *Fleet) LoadAccess(dst any) error {
+	if f.cfg.Path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(f.cfg.Path + ".access")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	g := f.aead()
+	if len(b) < g.NonceSize() {
+		return errors.New("fleet: truncated access data")
+	}
+	pt, err := g.Open(nil, b[:g.NonceSize()], b[g.NonceSize():], []byte("SLACCESS1|"+f.cfg.Tenant))
+	if err != nil {
+		return errors.New("fleet: cannot authenticate access data")
+	}
+	defer clear(pt)
+	return json.Unmarshal(pt, dst)
+}
+
+func (f *Fleet) SaveAccess(src any) error {
+	if f.cfg.Path == "" {
+		return nil
+	}
+	pt, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	defer clear(pt)
+	g := f.aead()
+	n := make([]byte, g.NonceSize())
+	rand.Read(n)
+	return writeAtomic(f.cfg.Path+".access", g.Seal(n, n, pt, []byte("SLACCESS1|"+f.cfg.Tenant)))
+}
+
+func writeAtomic(path string, b []byte) error {
+	tmp := path + ".tmp"
 	fh, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -287,7 +331,7 @@ func (f *Fleet) save() error {
 	if err := fh.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, f.cfg.Path)
+	return os.Rename(tmp, path)
 }
 
 // bump: a new down/gw version (only grows, also across restarts).

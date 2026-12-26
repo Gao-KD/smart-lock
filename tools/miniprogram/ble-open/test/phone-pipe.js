@@ -12,6 +12,7 @@ async function send(s) {
   lock.stdin.write(s + '\n');
   const { value, done } = await replies.next();
   if (done) throw new Error('C lock exited');
+  if (value && value.length > 40) throw new Error('MTU 23 exceeded by notification');
   if (value) receive({ deviceId: 'test', characteristicId: p.PHONE_TX, value: p.hexToBytes(value).buffer });
 }
 global.wx = {

@@ -7,7 +7,9 @@ const invalid = () => new Error('蓝牙分包序号或长度异常，请重新�
 
 async function exchange(send, data, id, small, capacity) {
   if (!data.length || data.length > 128) throw invalid();
-  if (!small || data.length <= 20) {
+  // A short RELAY_DOWN (e.g. STATUS) can have a long RELAY_UP.
+  // Give it a transfer ID so the lock also segments the reply.
+  if (!small || (data.length <= 20 && data[0] !== 5)) {
     if (data.length > capacity) throw new Error('本次蓝牙连接容量不足，请更新门锁固件');
     return send(data);
   }
@@ -24,7 +26,7 @@ async function exchange(send, data, id, small, capacity) {
     }
   }
   if (reply[0] !== PART) {
-    if (reply.length > 20 || reply[0] === NEXT) throw invalid();
+    if (!reply.length || reply.length > 20 || reply[0] === NEXT) throw invalid();
     return reply;
   }
   const total = reply[3];

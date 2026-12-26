@@ -1,22 +1,91 @@
 <view class="screen">
-  <view class="eyebrow">校园门禁{{role ? ' · ' + role : ''}}</view>
-  <view class="heading">{{room || '领取门禁授权'}}</view>
-  <view class="panel">
-    <view wx:if="{{!action}}">
-      <view class="name">{{campusLogin ? '校园身份验证' : '领取个人授权'}}</view>
-      <view class="desc" wx:if="{{!configured}}">当前版本尚未配置学校服务，请联系管理员。</view>
-      <view class="desc" wx:elif="{{campusLogin}}">登录后按学校分配的房间或工单操作。</view>
-      <view class="desc" wx:else>请扫描学校后台签发的一次性授权码。无需扫描锁身标签。</view>
+  <view wx:if="{{!user && !action}}" class="welcome">
+    <view class="hero">
+      <view class="kicker">{{campusLogin ? '校园门禁' : '台架联调'}}</view>
+      <view class="heading">{{binding ? '核验身份' : '我的门禁'}}</view>
+      <view class="hero-sub">{{binding ? '首次登录' : '手机蓝牙 · 近场通行'}}</view>
+      <view class="door" aria-hidden="true"><view class="reader"></view></view>
     </view>
-    <block wx:else>
-      <view class="name">{{title}}</view>
-      <view class="meta">{{mode}} · {{lock}}</view>
-      <view wx:if="{{replacement}}" class="meta">新板 · {{replacement}}</view>
-      <view class="desc" wx:if="{{!done && !pending && action !== 'status'}}">{{action === 'open' ? '靠近门锁，打开手机蓝牙并触碰门锁键盘。' : hint}}</view>
-      <view wx:if="{{action === 'open' && expiry}}" class="desc">本次离线钥匙有效至 {{expiry}}，到期后需联网续领。</view>
-    </block>
-    <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="mainAction">{{busy ? '处理中' : !action ? (campusLogin ? '微信登录' : '扫描授权码') : done ? '返回首页' : pending ? (action === 'sync' ? '查询补发进度' : '重传回执') : action === 'open' ? '开门' : action === 'status' ? '查询状态' : button}}</button>
-    <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
+    <view class="panel">
+      <block wx:if="{{!configured}}">
+        <view class="name">等待接入学校服务</view>
+        <view class="desc">当前版本尚未配置门禁服务地址，请联系管理员。</view>
+      </block>
+      <block wx:elif="{{binding}}">
+        <view class="name">出示一次性绑定码</view>
+        <view class="desc">请向现场管理员出示此码和本人证件。请勿截图或转发。</view>
+        <view class="code">{{binding}}</view>
+        <view class="meta center">{{bindingExpiry}} 前有效</view>
+        <view class="desc">管理员确认绑定后，点击下方按钮进入门禁。</view>
+      </block>
+      <block wx:elif="{{campusLogin}}">
+        <view class="name">使用微信登录</view>
+        <view class="desc">登录后查看学校分配给你的房间和工单。首次使用需由管理员核验身份。</view>
+      </block>
+      <block wx:else>
+        <view class="name">领取临时授权</view>
+        <view class="desc">仅供联调，扫描后台签发的一次性授权码，无需扫描锁身标签。</view>
+      </block>
+      <button class="main" loading="{{busy}}" disabled="{{busy || !configured}}" bindtap="login">{{busy ? '正在连接' : binding ? '已绑定，重新登录' : campusLogin ? '微信登录' : '扫描授权码'}}</button>
+      <button class="text" wx:if="{{binding}}" disabled="{{busy}}" bindtap="logout">返回登录页</button>
+    </view>
   </view>
-  <button class="exit" wx:if="{{action && !pending && !done}}" disabled="{{busy}}" bindtap="clear">退出并清除本机授权</button>
+
+  <block wx:elif="{{!action}}">
+    <view class="row">
+      <view>
+        <view class="meta">账号 {{user}}</view>
+        <view class="heading">我的门禁</view>
+      </view>
+      <button class="link" loading="{{busy}}" disabled="{{busy}}" bindtap="refresh">刷新</button>
+    </view>
+    <input wx:if="{{grants.length || query}}" class="search" type="text" maxlength="48" placeholder="搜索房间、角色或工单" value="{{query}}" disabled="{{busy}}" bindinput="search" />
+    <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
+    <view wx:if="{{loaded && !grants.length}}" class="panel empty">
+      <view class="name">{{query ? '没有匹配的授权' : '暂无有效授权'}}</view>
+      <view class="desc">{{query ? '请尝试其他房间号或清空搜索。' : '请联系管理员分配门禁或工单，分配后点刷新。'}}</view>
+    </view>
+    <button wx:for="{{grants}}" wx:key="id" class="entry" bindtap="choose" data-id="{{item.id}}" disabled="{{busy}}" hover-class="pressed">
+      <view class="details">
+        <view class="tags">
+          <text class="tag {{item.role === 'technician' ? 'service' : ''}}">{{item.roleName}}</text>
+          <text>{{item.title}}</text>
+        </view>
+        <view class="name">{{item.room}}</view>
+        <view class="meta">有效至 {{item.validTo}}</view>
+      </view>
+      <view class="chevron" aria-hidden="true"></view>
+    </button>
+    <button class="text" wx:if="{{remaining}}" disabled="{{busy}}" bindtap="more">查看更多（剩余 {{remaining}} 条）</button>
+    <button class="text" disabled="{{busy}}" bindtap="logout">退出登录</button>
+  </block>
+
+  <block wx:else>
+    <view class="row">
+      <view class="name">{{title}}</view>
+      <text class="tag">{{roleName}}</text>
+    </view>
+    <view class="hero card">
+      <view class="kicker">{{mode}}</view>
+      <view class="heading">{{room}}</view>
+      <view class="hero-sub">主板 <text class="serial">{{lock}}</text></view>
+      <view wx:if="{{replacement}}" class="hero-sub">新板 <text class="serial">{{replacement}}</text></view>
+      <view class="valid">本次授权至 {{validTo}}</view>
+    </view>
+    <view class="panel">
+      <block wx:if="{{!done && !pending}}">
+        <view wx:if="{{action === 'replace'}}" class="step">{{replacement ? '第二步 · 处理旧板' : '第一步 · 核验新板'}}</view>
+        <view class="instruction">{{hint}}</view>
+        <view wx:if="{{action === 'open'}}" class="desc">{{expiry ? '当前钥匙可离线使用至 ' + expiry + '，到期后需联网续领。' : '点击开门时将联网领取短时钥匙。'}}</view>
+      </block>
+      <view wx:elif="{{pending}}" class="instruction">回执待确认。请保持此页面打开，无需重新操作门锁。</view>
+      <view wx:if="{{status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
+      <button wx:if="{{!done}}" class="main {{action === 'open' ? 'open' : ''}} {{!pending && (action === 'unbind' || replacement) ? 'danger' : ''}}" disabled="{{busy}}" loading="{{busy}}" bindtap="operate">{{busy ? '处理中' : pending ? (action === 'sync' ? '查询补发进度' : '重传回执') : button}}</button>
+      <button wx:else class="main" disabled="{{busy}}" bindtap="back">{{user ? '返回我的门禁' : '返回首页'}}</button>
+    </view>
+    <button class="text" wx:if="{{!done}}" disabled="{{busy}}" bindtap="back">{{pending ? '已人工核对，结束处理' : user ? '返回授权列表' : '清除本机授权'}}</button>
+    <button class="text" wx:if="{{user && !pending}}" disabled="{{busy}}" bindtap="logout">退出登录</button>
+  </block>
+
+  <view wx:if="{{!user && !action && status}}" class="msg {{error ? 'error' : ''}}" role="status">{{status}}</view>
 </view>

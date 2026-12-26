@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 )
 
 type iotAPI struct {
+	accessRuntime
 	c  *Console
 	fl *fleet.Fleet
 	mu sync.Mutex
@@ -44,6 +46,8 @@ type submitted struct {
 	until  time.Time
 }
 type permission struct {
+	grantID         string
+	account         [32]byte
 	device          fleet.Device
 	lock, spare     uint64
 	user            uint32
@@ -68,13 +72,18 @@ func protected(secret string, h http.Handler) http.Handler {
 	})
 }
 
-func (c *Console) IoTHandler(partner, operator string) (http.Handler, error) {
+func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Handler, error) {
 	if c.Reg.Fleet == nil || len(partner) < 32 || len(operator) < 32 || partner == operator || strings.TrimSpace(partner) != partner || strings.TrimSpace(operator) != operator {
 		return nil, errors.New("IoT requires -fleet and distinct SL_IOT_TOKEN / SL_OPS_TOKEN (32+ characters)")
 	}
 	a := &iotAPI{c: c, fl: c.Reg.Fleet, tickets: make(map[[32]byte]*permission), sessions: make(map[[32]byte]*permission), requests: make(map[string]submitted), receipts: make(map[[32]byte]confirmation)}
+	if err := a.initAccess(wx); err != nil {
+		return nil, err
+	}
 	c.fleetOnly = true
 	mux := http.NewServeMux()
+	registerIoTUI(mux)
+	a.registerAccess(mux, partner, operator)
 	devices := http.NewServeMux()
 	c.RegisterFleet(devices, FleetOptions{ImportKey: c.FleetOpt.ImportKey})
 	for _, p := range []string{"/api/fleet", "/api/fleet/"} {
@@ -84,10 +93,13 @@ func (c *Console) IoTHandler(partner, operator string) (http.Handler, error) {
 	partnerRoute("POST /iot/v1/locks/{lock}/credentials", a.credential)
 	partnerRoute("GET /iot/v1/commands/{id}", a.command)
 	partnerRoute("GET /iot/v1/locks/{lock}", a.device)
-	partnerRoute("POST /iot/v1/locks/{lock}/tickets", a.ticket)
+
 	partnerRoute("DELETE /iot/v1/locks/{lock}/users/{user}/phone", a.revoke)
-	mux.Handle("POST /iot/v1/locks/{lock}/work-orders", protected(operator, http.HandlerFunc(a.ticket)))
-	mux.HandleFunc("POST /mobile/v1/exchange", a.exchange)
+	if wx.AppID == "" {
+		partnerRoute("POST /iot/v1/locks/{lock}/tickets", a.ticket)
+		mux.Handle("POST /iot/v1/locks/{lock}/work-orders", protected(operator, http.HandlerFunc(a.ticket)))
+		mux.HandleFunc("POST /mobile/v1/exchange", a.exchange)
+	}
 	mux.HandleFunc("POST /mobile/v1/key", a.mobile)
 	mux.HandleFunc("POST /mobile/v1/status", a.mobile)
 	mux.HandleFunc("POST /mobile/v1/field", a.mobile)
@@ -115,9 +127,12 @@ func strictBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func (a *iotAPI) target(w http.ResponseWriter, r *http.Request) (uint64, fleet.Device, bool) {
-	e, _, err := fleet.ParseEUI(r.PathValue("lock"))
+	return a.installed(w, r.PathValue("lock"))
+}
+func (a *iotAPI) installed(w http.ResponseWriter, id string) (uint64, fleet.Device, bool) {
+	e, _, err := fleet.ParseEUI(id)
 	d, _, ok := a.fl.Device(e)
-	if err != nil || !ok || d.Kind != fleet.KindLock || d.Building == "" || r.PathValue("lock") != d.EUI {
+	if err != nil || !ok || d.Kind != fleet.KindLock || d.Building == "" || id != d.EUI {
 		http.Error(w, "installed lock required", 404)
 		return 0, fleet.Device{}, false
 	}
@@ -221,10 +236,11 @@ func (a *iotAPI) credential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item := submitted{digest: digest, until: now.Add(24 * time.Hour)}
-	a.requests[key] = item
-	if cmd == slp.CmdUserDel {
-		a.drop(e, body.User, true)
+	if cmd == slp.CmdUserDel && !a.drop(w, e, body.User, true) {
+		a.mu.Unlock()
+		return
 	}
+	a.requests[key] = item
 	a.mu.Unlock()
 	ids, err := a.c.Svc.Submit(r.Context(), []dispatch.Request{{LockEUI: e, Cmd: cmd, TLV: tlv, Priority: dispatch.P2Management}})
 	if err != nil {
@@ -253,6 +269,7 @@ func (a *iotAPI) gc(now time.Time) {
 		return
 	}
 	a.nextGC = now.Add(time.Minute)
+	a.gcAccounts(now)
 	for k, r := range a.receipts {
 		if !now.Before(r.until) {
 			delete(a.receipts, k)
@@ -275,7 +292,10 @@ func (a *iotAPI) gc(now time.Time) {
 	}
 }
 
-func (a *iotAPI) drop(lock uint64, user uint32, revokeGrants bool) {
+func (a *iotAPI) drop(w http.ResponseWriter, lock uint64, user uint32, revokeGrants bool) bool {
+	if !a.revokeUserGrants(w, lock, user, revokeGrants) {
+		return false
+	}
 	for _, set := range []map[[32]byte]*permission{a.tickets, a.sessions} {
 		for k, p := range set {
 			if p.lock != lock {
@@ -292,6 +312,7 @@ func (a *iotAPI) drop(lock uint64, user uint32, revokeGrants bool) {
 			}
 		}
 	}
+	return true
 }
 func (a *iotAPI) revoke(w http.ResponseWriter, r *http.Request) {
 	lock, _, ok := a.target(w, r)
@@ -304,48 +325,67 @@ func (a *iotAPI) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	a.drop(lock, uint32(user), false)
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	if !a.drop(w, lock, uint32(user), false) {
+		return
+	}
 	w.WriteHeader(204)
 }
 
 func tokenHash(t string) [32]byte { return sha256.Sum256([]byte(t)) }
+
+type grantSpec struct {
+	User        uint32              `json:"user_id"`
+	Action      string              `json:"action"`
+	Until       time.Time           `json:"valid_to"`
+	Role        string              `json:"role"`
+	Spares      []string            `json:"spares"`
+	Replacement string              `json:"replacement"`
+	Grants      []credentialRequest `json:"grants"`
+}
+
 func (a *iotAPI) ticket(w http.ResponseWriter, r *http.Request) {
 	lock, d, ok := a.target(w, r)
 	if !ok {
 		return
 	}
-	var body struct {
-		User        uint32              `json:"user_id"`
-		Action      string              `json:"action"`
-		Until       time.Time           `json:"valid_to"`
-		Role        string              `json:"role"`
-		Spares      []string            `json:"spares"`
-		Replacement string              `json:"replacement"`
-		Grants      []credentialRequest `json:"grants"`
-	}
+	var body grantSpec
 	if !strictBody(w, r, &body) {
 		return
 	}
 	now := time.Now().UTC()
+	tech := strings.HasSuffix(r.Pattern, "/work-orders")
+	t := a.makePermission(w, lock, d, body, tech, now)
+	if t == nil {
+		return
+	}
+	code := rand.Text()
+	a.mu.Lock()
+	a.gc(now)
+	a.tickets[tokenHash(code)] = t
+	a.mu.Unlock()
+	log.Printf("iot ticket user=%d role=%s action=%s lock=%s", t.user, t.role, t.action, d.EUI)
+	writeJSON(w, 201, map[string]any{"ticket": code, "redeem_by": t.redeemBy, "valid_to": t.until})
+}
+func (a *iotAPI) makePermission(w http.ResponseWriter, lock uint64, d fleet.Device, body grantSpec, tech bool, now time.Time) *permission {
 	t := &permission{device: d, lock: lock, user: body.User, action: body.Action, until: now.Add(10 * time.Minute), redeemBy: now.Add(2 * time.Minute)}
 	t.role = body.Role
 	if t.user == 0 || body.Action != "replace" && (body.Replacement != "" || body.Spares != nil) || body.Action != "sync" && body.Grants != nil {
 		http.Error(w, "invalid scope", 400)
-		return
+		return nil
 	}
-	if strings.HasSuffix(r.Pattern, "/tickets") {
+	if !tech {
 		if t.role == "" {
 			t.role = "student"
 		}
 		limits, allowed := accessLimits[t.role]
-		if !allowed || (t.action != "" && !(t.role == "warden" && t.action == "status")) {
+		if !allowed || (t.action != "" && t.action != "open" && !(t.role == "warden" && t.action == "status")) {
 			http.Error(w, "invalid school role or operation", 403)
-			return
+			return nil
 		}
-		if d.State != fleet.StateBound || body.Until.Unix() <= now.Unix() {
+		if d.State != fleet.StateBound || body.Until.Unix() <= now.Unix() || body.Until.Unix() > 0xffffffff {
 			http.Error(w, "resident needs an active lock and valid_to", 409)
-			return
+			return nil
 		}
 		if t.action == "" {
 			t.action = "open"
@@ -360,12 +400,12 @@ func (a *iotAPI) ticket(w http.ResponseWriter, r *http.Request) {
 		}
 		if t.role != "technician" {
 			http.Error(w, "technician grant required", 403)
-			return
+			return nil
 		}
 		if !body.Until.IsZero() {
 			if !body.Until.After(now) {
 				http.Error(w, "expired work order", 400)
-				return
+				return nil
 			}
 			if body.Until.Before(t.until) {
 				t.until = body.Until
@@ -376,29 +416,29 @@ func (a *iotAPI) ticket(w http.ResponseWriter, r *http.Request) {
 		case "sync":
 			if d.State != fleet.StateBound || d.PhoneOnly || d.Primary == "" {
 				http.Error(w, "bound gateway required", 409)
-				return
+				return nil
 			}
 			t.grants = body.Grants
 			if _, err := t.syncRequests(now); err != nil {
 				http.Error(w, err.Error(), 400)
-				return
+				return nil
 			}
 		case "activate":
 			if !awaitingActivation(d) {
 				http.Error(w, "not awaiting activation", 409)
-				return
+				return nil
 			}
 		case "unbind", "replace":
 			if d.State != fleet.StateBound {
 				http.Error(w, "not bound", 409)
-				return
+				return nil
 			}
 			if t.action == "replace" {
 				if body.Replacement != "" && body.Spares == nil {
 					body.Spares = []string{body.Replacement}
 				} else if body.Replacement != "" || len(body.Spares) < 1 || len(body.Spares) > 16 {
 					http.Error(w, "provide replacement or 1-16 allocated spares", 400)
-					return
+					return nil
 				}
 				seen := map[string]bool{}
 				for _, id := range body.Spares {
@@ -406,7 +446,7 @@ func (a *iotAPI) ticket(w http.ResponseWriter, r *http.Request) {
 					x, _, found := a.fl.Device(spare)
 					if err != nil || !found || x.EUI != id || x.Kind != fleet.KindLock || x.State != fleet.StateRegistered || x.HeldUntil.After(now) || seen[id] {
 						http.Error(w, "registered free spare required", 409)
-						return
+						return nil
 					}
 					seen[id] = true
 				}
@@ -414,19 +454,13 @@ func (a *iotAPI) ticket(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			http.Error(w, "unknown work order", 400)
-			return
+			return nil
 		}
 	}
 	if t.redeemBy.After(t.until) {
 		t.redeemBy = t.until
 	}
-	code := rand.Text()
-	a.mu.Lock()
-	a.gc(now)
-	a.tickets[tokenHash(code)] = t
-	a.mu.Unlock()
-	log.Printf("iot ticket user=%d role=%s action=%s lock=%s", t.user, t.role, t.action, d.EUI)
-	writeJSON(w, 201, map[string]any{"ticket": code, "redeem_by": t.redeemBy, "valid_to": t.until})
+	return t
 }
 func awaitingActivation(d fleet.Device) bool {
 	return d.PhoneOnly && d.State == fleet.StateInstalled || !d.PhoneOnly && d.State == fleet.StateAssigned && d.Primary != ""
@@ -444,6 +478,9 @@ func (p *permission) info() map[string]any {
 	}
 	if p.action == "replace" {
 		out["spares"] = p.spares
+		if p.spare != 0 {
+			out["prepared"] = fmt.Sprintf("%016x", p.spare)
+		}
 	}
 	return out
 }
@@ -497,7 +534,7 @@ func (a *iotAPI) mobile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p := a.sessions[k]
-	if !ok || p == nil || !now.Before(p.until) || !p.current(a.fl) {
+	if !ok || p == nil || !now.Before(p.until) || !p.current(a.fl) || !a.grantCurrent(p, now) {
 		delete(a.sessions, k)
 		http.Error(w, "session expired or device changed", 401)
 		return
@@ -544,6 +581,9 @@ func (a *iotAPI) mobile(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), 409)
 				return
 			}
+			if !a.finishOrder(w, p, "submitted") {
+				return
+			}
 			// Consume before publishing. Repeated phone uploads only poll the
 			// same command IDs, including when the broker's answer is lost.
 			delete(a.sessions, k)
@@ -573,11 +613,17 @@ func (a *iotAPI) mobile(w http.ResponseWriter, r *http.Request) {
 				p.pending, p.spares = nil, nil
 				p.field = fieldChallenge{}
 				a.c.ensureFleetLock(p.lock)
+				if !a.finishOrder(w, p, "") {
+					return
+				}
 				out = p.info()
 				out["completed"] = false
 			}
 		}
 		if out["completed"] == true {
+			if !a.finishOrder(w, p, "completed") {
+				return
+			}
 			delete(a.sessions, k)
 		}
 		a.receipts[receiptID] = confirmation{until: p.until, result: out}

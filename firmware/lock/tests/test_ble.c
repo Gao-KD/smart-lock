@@ -1367,6 +1367,262 @@ static size_t maint_auth(const uint8_t pub[9], bool wrong, uint8_t out[SLB_PH_OP
     return SLB_PH_OPEN_LEN;
 }
 
+/* MTU 23 in both directions. A silent rejection must not reuse the last
+ * notification from the mock peripheral. */
+static size_t small_write(const uint8_t *data, size_t len, uint32_t now)
+{
+    ph_rx_len = 0;
+    ble_node_on_phone_rx(&node, data, len, now);
+    CHECK(ph_rx_len <= 20);
+    return ph_rx_len;
+}
+
+static void test_phone_parts(void)
+{
+    static const uint8_t v[4] = { 1, 3, 0, 0 };
+    cur_ops = &ops_phone;
+    v11_boot(true, v, true);
+    hal_host.unix_time = 100;
+    ble_node_phone_wake(&node, 10);
+    CHECK(node.adv_flags & SLB_ADV_F_SMALL);
+    CHECK(!(node.adv_flags & SLB_ADV_F_SETUP));
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 20), BLE_CONN_PHONE);
+
+    uint8_t pub[9], np[8], msg[SLB_PH_OPEN_LEN];
+    make_pub(pub, 42, 300, 0);
+    phone_open(pub, ph_rx, false, msg, np);
+    uint8_t first[21] = {SLB_PH_PART, 7, 0, sizeof(msg)};
+    uint8_t last[14] = {SLB_PH_PART, 7, 16, sizeof(msg)};
+    memcpy(first + 4, msg, 16);
+    memcpy(last + 4, msg + 16, 10);
+    CHECK_EQ(small_write(last, sizeof(last), 21), 0u); /* no first part */
+    CHECK_EQ(small_write(first, 4, 22), 0u);
+    CHECK_EQ(small_write(first, 19, 23), 0u); /* short non-final */
+    CHECK_EQ(small_write(first, 21, 24), 0u); /* too long */
+    first[1] = 0;
+    CHECK_EQ(small_write(first, 20, 25), 0u);
+    first[1] = 7;
+    first[3] = 129;
+    CHECK_EQ(small_write(first, 20, 26), 0u);
+    first[3] = sizeof(msg);
+    CHECK_EQ(small_write(first, 20, 100), 3u);
+    CHECK_EQ(ph_rx[0], SLB_PH_NEXT);
+    CHECK_EQ(ph_rx[1], 7);
+    CHECK_EQ(ph_rx[2], 16);
+    CHECK_EQ(small_write(first, 20, 101), 0u); /* duplicate */
+    CHECK_EQ(small_write(msg, sizeof(msg), 102), 0u); /* no mixing */
+    last[1] = 8;
+    CHECK_EQ(small_write(last, sizeof(last), 103), 0u);
+    last[1] = 7;
+    last[2] = 15;
+    last[3] = 25;
+    CHECK_EQ(small_write(last, sizeof(last), 104), 0u);
+    last[2] = 16;
+    last[3] = sizeof(msg);
+    CHECK_EQ(small_write(last, sizeof(last), 3100), 0u); /* 3 s, bad parts did not refresh */
+    CHECK_EQ(small_write(first, 20, 3101), 3u);
+    ble_node_on_phone_disconnect(&node, 3102);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 3103), BLE_CONN_PHONE);
+    phone_open(pub, ph_rx, false, msg, np);
+    memcpy(first + 4, msg, 16);
+    memcpy(last + 4, msg + 16, 10);
+    CHECK_EQ(small_write(last, sizeof(last), 3104), 0u);
+    CHECK_EQ(node.phone_denied + node.phone_opens, 0u);
+    CHECK_EQ(app.core.state, LOCK_ST_LOCKED);
+    CHECK_EQ(small_write(first, 20, 3105), 3u);
+    CHECK_EQ(small_write(last, sizeof(last), 6104), SLB_PH_RESULT_LEN);
+    CHECK_EQ(ph_rx[0], SLB_PH_RESULT);
+    CHECK_EQ(ph_rx[1], SLP_RESULT_OK);
+    CHECK_EQ(small_write(last, sizeof(last), 6105), 0u);
+    CHECK_EQ(node.phone_opens, 1u);
+    cur_ops = &ops;
+}
+
+static void start_small_maintenance(void)
+{
+    static const uint8_t v[4] = { 1, 3, 0, 0 };
+    cur_ops = &ops_phone;
+    v11_boot(true, v, true);
+    hal_host.unix_time = 100;
+    ble_node_maint_window(&node, 10);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, 20), BLE_CONN_PHONE);
+    uint8_t pub[9], login[SLB_PH_OPEN_LEN];
+    make_pub(pub, 13, 300, SLB_TOKEN_F_MAINT);
+    maint_auth(pub, false, login);
+    uint8_t part[20] = {SLB_PH_PART, 1, 0, sizeof(login)};
+    memcpy(part + 4, login, 16);
+    CHECK_EQ(small_write(part, 20, 21), 3u);
+    part[2] = 16;
+    memcpy(part + 4, login + 16, 10);
+    CHECK_EQ(small_write(part, 14, 22), SLB_PH_RESULT_LEN);
+    CHECK_EQ(node.phone, BLE_PH_MAINT);
+}
+
+static void test_phone_relay_parts(void)
+{
+    start_small_maintenance();
+    uint8_t part[20] = {SLB_PH_PART};
+    /* STATUS fits in one write but the response does not. The segmented
+     * request selects a segmented response, with the same transfer ID. */
+    uint32_t now = 30;
+    for (uint8_t id = 2; id <= 4; id++) {
+        uint8_t msg[18] = {SLB_PH_RELAY_DOWN};
+        slp_app_hdr_t h = { .cmd = SLP_CMD_STATUS, .msg_id = 100u + id, .expires_at = 300 };
+        slp_app_writer_t w;
+        size_t len;
+        slp_app_begin(&w, msg + 1, sizeof(msg) - 1, &h);
+        CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, msg + 1, w.len, sizeof(msg) - 1, &len), SLP_OK);
+        CHECK_EQ(len + 1, sizeof(msg));
+        part[1] = id;
+        part[2] = 0;
+        part[3] = sizeof(msg);
+        memcpy(part + 4, msg, 16);
+        CHECK_EQ(small_write(part, 20, ++now), 3u);
+        part[2] = 16;
+        memcpy(part + 4, msg + 16, 2);
+        CHECK_EQ(small_write(part, 6, ++now), 20u);
+        CHECK_EQ(ph_rx[0], SLB_PH_PART);
+        CHECK_EQ(ph_rx[1], id);
+        CHECK_EQ(ph_rx[2], 0);
+        CHECK_EQ(ph_rx[4], SLB_PH_RELAY_UP);
+        uint8_t up[128], next[] = {SLB_PH_NEXT, id, 16};
+        size_t total = ph_rx[3];
+        CHECK(total > 20 && total <= sizeof(up));
+        if (total <= 20 || total > sizeof(up)) break;
+        memcpy(up, ph_rx + 4, 16);
+        if (id == 2) {
+            now += 3000;
+            CHECK_EQ(small_write(next, sizeof(next), now), 0u); /* stale pull */
+            continue;
+        }
+        if (id == 4) {
+            ble_node_on_phone_disconnect(&node, ++now);
+            CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, ++now), BLE_CONN_PHONE);
+            CHECK_EQ(small_write(next, sizeof(next), ++now), 0u);
+            break;
+        }
+        next[1]++;
+        CHECK_EQ(small_write(next, sizeof(next), ++now), 0u);
+        next[1]--;
+        next[2] = 15;
+        CHECK_EQ(small_write(next, sizeof(next), ++now), 0u);
+        for (size_t pos = 16; pos < total; pos += 16) {
+            size_t n = total - pos < 16 ? total - pos : 16;
+            next[2] = (uint8_t)pos;
+            CHECK_EQ(small_write(next, sizeof(next), ++now), n + 4);
+            CHECK_EQ(ph_rx[0], SLB_PH_PART);
+            CHECK_EQ(ph_rx[1], id);
+            CHECK_EQ(ph_rx[2], pos);
+            CHECK_EQ(ph_rx[3], total);
+            memcpy(up + pos, ph_rx + 4, n);
+        }
+        CHECK_EQ(small_write(next, sizeof(next), ++now), 0u);
+        uint32_t seq;
+        CHECK_EQ(slp_app_open_up(K_APP, LOCK_EUI, up + 1, total - 1, &seq, &len), SLP_OK);
+        CHECK_EQ(slp_le32(up + 1 + SLP_UPSEQ_LEN + 1), h.msg_id);
+        CHECK_EQ(v11_result(up + 1 + SLP_UPSEQ_LEN, len), SLP_RESULT_OK);
+    }
+    CHECK_EQ(node.relays, 3u); /* no duplicate execution on pull */
+    cur_ops = &ops;
+}
+
+static void test_phone_reset_parts(void)
+{
+    for (int pull = 0; pull < 2; pull++) {
+        start_small_maintenance();
+        uint8_t msg[27] = {SLB_PH_RELAY_DOWN};
+        slp_app_hdr_t h = { .cmd = SLP_CMD_FACTORY_RESET, .msg_id = 75, .expires_at = 300 };
+        slp_app_writer_t w;
+        size_t len;
+        slp_app_begin(&w, msg + 1, sizeof(msg) - 1, &h);
+        slp_app_put_u32(&w, SLP_TLV_AUTH_NO, 75);
+        slp_app_put_u8(&w, SLP_TLV_RESET_SCOPE, SLP_RESET_ALL);
+        CHECK_EQ(slp_app_seal_down(K_APP, LOCK_EUI, msg + 1, w.len, sizeof(msg) - 1, &len), SLP_OK);
+        CHECK_EQ(len + 1, sizeof(msg));
+        uint8_t part[20] = {SLB_PH_PART, 2, 0, sizeof(msg)};
+        memcpy(part + 4, msg, 16);
+        CHECK_EQ(small_write(part, 20, 99), 3u);
+        part[2] = 16;
+        memcpy(part + 4, msg + 16, 11);
+        hal_host.millis = 100;
+        CHECK_EQ(small_write(part, 15, 100), 20u);
+        CHECK_EQ(ph_rx[0], SLB_PH_PART);
+        CHECK_EQ(ph_rx[3], 25);
+        CHECK_EQ(app.sys.reset_pending, SLP_RESET_ALL);
+        ble_node_tick(&node, 1100);
+        CHECK_EQ(sys_reboots, 0);
+        const uint8_t next[] = {SLB_PH_NEXT, 2, 16};
+        if (pull) {
+            CHECK_EQ(small_write(next, sizeof(next), 3099), 13u); /* slow phone */
+            CHECK_EQ(ph_rx[2], 16);
+        } else {
+            CHECK_EQ(small_write(next, sizeof(next), 3100), 0u); /* already expired */
+        }
+        ble_node_tick(&node, 4099);
+        CHECK_EQ(sys_reboots, 0);
+        ble_node_tick(&node, 4100);
+        CHECK_EQ(sys_reboots, 1);
+        CHECK_EQ(erased, 1);
+        CHECK(app.install_mode);
+    }
+    cur_ops = &ops;
+}
+
+static void test_phone_field_proof(void)
+{
+    static const uint8_t v[4] = { 1, 3, 0, 0 };
+    const ble_gw_t marker = {0};
+    cur_ops = &ops_phone;
+    for (uint8_t mode = 0; mode <= SLP_BIND_PHONE_ONLY; mode++) {
+        v11_boot(true, v, mode == 1);
+        if (mode == SLP_BIND_PHONE_ONLY) ble_node_bind(&node, &marker, 1, 5);
+        uint8_t probe[17] = {SLB_PH_FIELD};
+        for (size_t i = 1; i < sizeof(probe); i++) probe[i] = (uint8_t)i;
+        ble_node_phone_wake(&node, 10);
+        CHECK(!(node.adv_flags & SLB_ADV_F_SETUP));
+        if (ble_node_on_connect(&node, PHONE_ADDR, 11) == BLE_CONN_GATEWAY)
+            ble_node_install_to_phone(&node, 12);
+        CHECK_EQ(node.phone, BLE_PH_CHALLENGED);
+        CHECK_EQ(small_write(probe, sizeof(probe), 13), 0u); /* keypad alone */
+        ble_node_on_phone_disconnect(&node, 14);
+        ble_node_maint_window(&node, 20);
+        CHECK(node.adv_flags & SLB_ADV_F_SETUP);
+        if (ble_node_on_connect(&node, PHONE_ADDR, 21) == BLE_CONN_GATEWAY)
+            ble_node_install_to_phone(&node, 22);
+        CHECK_EQ(small_write(probe, 16, 23), 0u);
+        CHECK_EQ(small_write(probe, sizeof(probe), 24), 10u);
+        uint8_t input[20] = {'B', 'F', 'P', mode}, mac[8];
+        memcpy(input + 4, probe + 1, 16);
+        CHECK_EQ(slp_app_mac(K_APP, LOCK_EUI, input, sizeof(input), mac), SLP_OK);
+        CHECK_EQ(ph_rx[0], SLB_PH_FIELD_RSP);
+        CHECK_EQ(ph_rx[1], mode);
+        CHECK_EQ(memcmp(ph_rx + 2, mac, sizeof(mac)), 0);
+        CHECK_EQ(node.phone, BLE_PH_CHALLENGED); /* proof grants no session */
+        probe[1]++;
+        CHECK_EQ(small_write(probe, sizeof(probe), 25), 0u);
+        ble_node_on_phone_disconnect(&node, 26);
+        CHECK(!(node.adv_flags & SLB_ADV_F_SETUP));
+        if (ble_node_on_connect(&node, PHONE_ADDR, 27) == BLE_CONN_GATEWAY)
+            ble_node_install_to_phone(&node, 28);
+        CHECK_EQ(small_write(probe, sizeof(probe), 29), 0u); /* reconnect does not rearm */
+        ble_node_on_phone_disconnect(&node, 30);
+    }
+    /* Still in the 3 min service window, but the button press has expired. */
+    ble_node_maint_window(&node, 100);
+    uint32_t t = 100 + SLB_FIELD_MS;
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, t - 1), BLE_CONN_PHONE);
+    const uint8_t probe[17] = {SLB_PH_FIELD};
+    CHECK_EQ(small_write(probe, sizeof(probe), t), 0u);
+    ble_node_on_phone_disconnect(&node, t + 1);
+    CHECK(!(node.adv_flags & SLB_ADV_F_SETUP));
+    CHECK(node.adv_flags & SLB_ADV_F_PHONE);
+    ble_node_maint_window(&node, t + 2);
+    CHECK_EQ(ble_node_on_connect(&node, PHONE_ADDR, t + 3), BLE_CONN_PHONE);
+    CHECK_EQ(small_write(probe, sizeof(probe), t + 3 + SLB_PHONE_TIMEOUT_MS), 0u);
+    CHECK_EQ(app.core.state, LOCK_ST_LOCKED);
+    cur_ops = &ops;
+}
+
 static void test_phone_only(void)
 {
     static const uint8_t v[4] = { 1, 3, 0, 0 };
@@ -1693,6 +1949,10 @@ int main(int argc, char **argv)
     RUN(test_v11_factory_reset);
     RUN(test_v11_ota);
     RUN(test_v11_ota_rollback_and_bad_hash);
+    RUN(test_phone_parts);
+    RUN(test_phone_relay_parts);
+    RUN(test_phone_reset_parts);
+    RUN(test_phone_field_proof);
     RUN(test_phone_only);
     RUN(test_replay_after_power_loss);
     RUN(test_v11_maint_relay);

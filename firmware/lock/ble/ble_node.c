@@ -9,6 +9,8 @@
 #include "slp/secure.h"
 #include "hal.h"
 
+#define PHONE_PART_TIMEOUT_MS 3000u
+
 static void nlog(ble_node_t *n, const char *msg)
 {
     if (n->ops->log) {
@@ -266,7 +268,7 @@ static uint8_t factory_reset(ble_node_t *n, const slp_app_hdr_t *h, const slp_ap
     if (n->app->batt_level == SLP_BATT_CRITICAL) {
         return SLP_RESULT_LOW_BATTERY;
     }
-    if (lock_ota_busy(&n->ota)) {
+    if (n->pend != BLE_PEND_NONE || lock_ota_busy(&n->ota)) {
         return SLP_RESULT_BUSY;
     }
     /* one atomic write: from here a power cut finishes the reset at boot */
@@ -712,7 +714,7 @@ static void send_part(ble_node_t *n, uint32_t now)
     if (count > 16) count = 16;
     memcpy(b + 4, n->part.data + n->part.used, count);
     n->part.used += count;
-    n->part.until = now + 3000u;
+    n->part.until = now + PHONE_PART_TIMEOUT_MS;
     if (n->part.used == n->part.total) n->part.id = 0;
     n->ops->phone_send(n->ctx, b, 4 + count);
 }
@@ -735,6 +737,7 @@ static void phone_relay(ble_node_t *n, const uint8_t *d, size_t len, uint32_t no
     n->cmds++;
     uint8_t rsp[1 + SLP_MAX_FRAME_LEN];
     n->cmd_from_phone = true;
+    bool idle = n->pend == BLE_PEND_NONE;
     size_t rn = lock_app_handle_command(n->app, msg, plain, rsp + 1, LOCK_UPQ_MSG_MAX);
     finish_binding(n, msg, plain, now, rsp + 1, rn);
     n->cmd_from_phone = false;
@@ -746,6 +749,13 @@ static void phone_relay(ble_node_t *n, const uint8_t *d, size_t len, uint32_t no
         if (slp_app_seal_up(n->k_app, n->eui, n->upseq, rsp + 1, rn, sizeof(rsp) - 1, &sealed) == SLP_OK) {
             rsp[0] = SLB_PH_RELAY_UP;
             if (tx && sealed + 1 > 20) {
+                if (idle && n->pend == BLE_PEND_RESET) {
+                    /* The 25-byte reset receipt needs one NEXT. Allow its
+                     * 3 s timeout plus the original 1 s notification grace.
+                     * A missing pull or later commands cannot extend it. */
+                    n->pend_min += PHONE_PART_TIMEOUT_MS;
+                    n->pend_at = n->pend_min;
+                }
                 memcpy(n->part.data, rsp, sealed + 1);
                 n->part.id = tx;
                 n->part.sending = true;
@@ -784,7 +794,7 @@ void ble_node_on_phone_rx(ble_node_t *n, const uint8_t *d, size_t len, uint32_t 
         if (n->part.sending || n->part.id != d[1] || n->part.used != d[2] || n->part.total != d[3]) return;
         memcpy(n->part.data + n->part.used, d + 4, len - 4);
         n->part.used += (uint8_t)(len - 4);
-        n->part.until = now + 3000u;
+        n->part.until = now + PHONE_PART_TIMEOUT_MS;
         if (n->part.used < n->part.total) {
             uint8_t ack[] = {SLB_PH_NEXT, n->part.id, n->part.used};
             n->ops->phone_send(n->ctx, ack, sizeof(ack));

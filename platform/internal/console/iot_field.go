@@ -81,6 +81,9 @@ func (a *iotAPI) prepareSpare(w http.ResponseWriter, p *permission, lock, proof 
 		return
 	}
 	p.spare, p.spareProof = e, tokenHash(proof)
+	if !a.finishOrder(w, p, "") {
+		return
+	}
 	writeJSON(w, 200, map[string]string{"prepared": fmt.Sprintf("%016x", e)})
 }
 

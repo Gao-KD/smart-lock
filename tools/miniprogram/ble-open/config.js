@@ -1,4 +1,3 @@
-// Set to the campus HTTPS host. No AppSecret or service tokens on the phone.
-// When true, the school's /campus/v1/wechat-ticket exchanges a wx.login
-// code for a one-use grant. Otherwise the pilot accepts a backend ticket QR.
-module.exports = { origin: '', campusLogin: false };
+// HTTPS host only, e.g. https://access.example.edu. AppSecret and operator
+// tokens belong on the server. Set campusLogin to false only for lab tickets.
+module.exports = { origin: '', campusLogin: true };

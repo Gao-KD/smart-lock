@@ -121,7 +121,9 @@ func main() {
 	con.LoadFleet()
 	var handler http.Handler
 	if *iot {
-		h, err := con.IoTHandler(os.Getenv("SL_IOT_TOKEN"), os.Getenv("SL_OPS_TOKEN"))
+		h, err := con.IoTHandler(os.Getenv("SL_IOT_TOKEN"), os.Getenv("SL_OPS_TOKEN"), console.WeChatConfig{
+			AppID: os.Getenv("SL_WX_APPID"), Secret: os.Getenv("SL_WX_SECRET"),
+		})
 		if err != nil {
 			log.Fatal(err)
 		}

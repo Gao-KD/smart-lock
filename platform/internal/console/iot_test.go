@@ -73,7 +73,7 @@ func newAccessBench(t *testing.T, phone bool) *accessBench {
 	b := &accessBench{t: t, key: key, pub: &capPub{}}
 	b.c = New("s", layout, dispatch.New(dispatch.Config{NextID: fl.NextID}, reg, Sealer{Fleet: fl, FleetOnly: true}, b.pub), time.Minute)
 	b.c.Reg = reg
-	b.handler, err = b.c.IoTHandler(testPartner, testOps)
+	b.handler, err = b.c.IoTHandler(testPartner, testOps, WeChatConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
