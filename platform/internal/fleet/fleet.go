@@ -388,7 +388,7 @@ func (f *Fleet) Device(eui uint64) (Device, map[string]obs, bool) {
 func (f *Fleet) List(kind Kind, building string) []Device {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []Device
+	out := []Device{} // never nil: the pages read it as a JSON array
 	for _, d := range f.devs {
 		if (kind != "" && d.Kind != kind) || (building != "" && d.Building != building) {
 			continue

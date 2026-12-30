@@ -102,6 +102,14 @@ func (w *world) importN(gws, locks int) {
 	}
 }
 
+// A new platform has no devices; the stock page needs "[]", not "null".
+func TestListEmptyIsArray(t *testing.T) {
+	b, err := json.Marshal(newWorld(t).f.List("", ""))
+	if err != nil || string(b) != "[]" {
+		t.Fatalf("%s %v", b, err)
+	}
+}
+
 func TestImportChecks(t *testing.T) {
 	w := newWorld(t)
 	w.importN(1, 2)
