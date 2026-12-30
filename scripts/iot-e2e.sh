@@ -82,7 +82,7 @@ demo setup ${STEPS-bulk remote offline} queue
 kill -9 "$platform"
 wait "$platform" 2>/dev/null || true
 start_platform
-demo queue-done hq-check
+demo queue-done hq-check hq-access
 
 if [[ -n "${KEEP:-}" ]]; then
   echo "运维网页 http://localhost:$HTTP_PORT ，密钥 $SL_OPS_TOKEN

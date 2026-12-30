@@ -416,6 +416,7 @@ func (a *iotAPI) run(ctx context.Context) {
 			time.Sleep(20 * time.Millisecond) // answers come in bursts: one commit for many
 		}
 		a.pump(ctx)
+		a.rollOn(time.Now())
 	}
 }
 

@@ -209,6 +209,7 @@ func (c *Console) RunBackground(ctx context.Context) {
 		go c.iot.run(ctx)
 		if c.HQ != nil {
 			go c.iot.reportHQ(ctx, c.HQ)
+			go c.iot.serveHQ(ctx, c.HQ)
 		}
 	}
 	t := time.NewTicker(time.Second)

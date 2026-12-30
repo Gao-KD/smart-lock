@@ -257,7 +257,10 @@ const RESULT = {OK: "成功", DENIED: "拒绝", EXPIRED: "已过期", SCHEDULE: 
 const HOLDER = {student: "学生", user: "普通用户", teacher: "老师", warden: "宿管"};
 const ORDER = {inspect: "校时与巡检", activate: "激活", replace: "更换主板", unbind: "拆除门锁", sync: "补发凭证"};
 const ORDER_STATE = {active: "待处理", completed: "已完成", revoked: "已撤销", expired: "已过期", changed: "门锁已变更"};
-const ROLE = {partner: "业务平台", operator: "运维管理员", technician: "维修人员", installer: "安装人员"};
+const ROLE = {partner: "业务平台", operator: "运维管理员", technician: "维修人员", installer: "安装人员", hq: "总后台"};
+const SCOPE = {open: "远程开一扇门", building: "整栋紧急全开、封锁和解除"};
+const scopeText = q => q.scope.map(s => SCOPE[s] || s).join("；");
+const ROLL = {active: "进行中", paused: "已暂停", stopped: "已停止", done: "已完成"};
 const online = l => l.phone_only ? h("span", {class: "soft"}, "仅手机") : l.state !== "bound" ? h("span", {class: "warn"}, "◌ " + STATE[l.state]) :
   l.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线");
 const battery = l => !l.battery_mv ? "—" : h("span", {class: l.battery_low ? "bad" : ""}, (l.battery_low ? "⚠ " : "") + (l.battery_mv / 1000).toFixed(2) + " V");
@@ -333,7 +336,16 @@ const PAGES = {
       l ? [h("dl", {}, fact("电池", battery(l)), fact("网关", l.phone_only ? "没有网关" : l.gateway || "—"), fact("待下发", l.pending_changes + " 条"), fact("最近通信", when(l.last_seen)), fact("主板", l.lock)),
         h("button", {class: "main", "data-k": "door", onclick: act(() => lockDialog(l.lock))}, l.state === "bound" && !l.phone_only ? "开门、授权与维护" : "授权与维护")]
         : h("p", {}, "这间房还没有登记门锁。安装人员在小程序里选这间房，再按门内设置键。")]);
-    page(head, figures, strip, h("div", {class: "split"}, h("section", {class: "grow"},
+    const q = hq.access, decide = body => act(async () => { await post("/iot/v1/hq/access", {id: q.id, ...body}); say(body.allow ? "已同意" : "已拒绝"); open("overview"); });
+    const hours = h("select", {"data-k": "hours"}, Array.from({length: q?.hours || 0}, (_, i) => h("option", {value: q.hours - i}, q.hours - i + " 小时")));
+    hours.value = view.hours || hours.value; if (hours.selectedIndex < 0) hours.selectedIndex = 0;
+    hours.onchange = () => { view.hours = hours.value; };
+    const visitor = q?.state === "pending" ? h("div", {class: "card"}, h("h2", {}, "总后台申请临时权限"), h("dl", {}, h("dt", {}, "申请人"), h("dd", {}, q.by === "SL_HQ_TOKEN" ? "总后台管理员（初始密钥）" : q.by), h("dt", {}, "原因"), h("dd", {}, q.reason), h("dt", {}, "范围"), h("dd", {}, scopeText(q))),
+        h("p", {class: "soft"}, "同意后，只有申请人能在限定时间内操作，每一步都记入本校审计。你可以随时收回。"),
+        h("div", {class: "row"}, field("同意多久", hours), h("button", {class: "main", "data-k": "yes", onclick: ev => decide({allow: true, hours: +hours.value})(ev)}, "同意"), h("button", {"data-k": "no", onclick: decide({allow: false, hours: 0})}, "拒绝")))
+      : q?.state === "granted" ? h("p", {class: "hint"}, h("span", {}, h("b", {}, `总后台 ${q.by === "SL_HQ_TOKEN" ? "管理员" : q.by} 有临时权限，到 ${when(q.until)}。`), scopeText(q)),
+        h("button", {class: "danger", "data-k": "back", onclick: act(async () => { await api("DELETE", "/iot/v1/hq/access"); say("已收回"); open("overview"); })}, "立即收回")) : null;
+    page(head, visitor, figures, strip, h("div", {class: "split"}, h("section", {class: "grow"},
       h("div", {class: "row bar"}, h("h2", {}, nameOf(cur.building)), kinds.map(k => h("button", {class: "chip" + (view.filter === k ? " on" : ""), "data-k": "c" + k, "aria-pressed": String(view.filter === k),
         onclick: () => { view.filter = view.filter === k ? "" : k; again(); }}, h("i", {class: k}), `${DOOR[k]} ${cur.n(k)}`))),
       !cur.listed && h("p", {class: "hint"}, "这栋楼来自以前的安装登记，只显示已装锁的房间。", ops() && h("button", {"data-k": "fix", onclick: () => buildingDialog(cur)}, "补全校区和房间")),
@@ -472,7 +484,7 @@ const PAGES = {
   }],
 
   stock: ["库存与固件", async page => {
-    const [list, images] = await Promise.all([get("/api/fleet"), get("/api/ota/images")]);
+    const [list, images, rolls] = await Promise.all([get("/api/fleet"), get("/api/ota/images"), get("/iot/v1/rollouts")]);
     const free = list.filter(d => d.kind === "lock" && d.state === "registered"), dead = list.filter(d => d.state === "retired");
     const file = h("input", {type: "file"}), fw = h("input", {type: "file"}), ver = h("input", {placeholder: "1.3.0+0"});
     const remove = d => btn("移除", async () => { if (await confirmBox("移除设备", "只从平台移除这块主板的登记，之后要重新导入才能使用。", d.eui.slice(-8))) { await api("DELETE", "/api/fleet/devices/" + d.eui); open("stock"); } });
@@ -486,9 +498,10 @@ const PAGES = {
     h("div", {class: "card"}, h("h2", {}, `可用主板（${free.length}）`), table(["编号", "型号", "批次", "导入时间", ""], free.slice(0, 200).map(d => tr([h("code", {}, d.eui), d.model || "—", d.batch || "—", when(d.imported_at), remove(d)])), "没有可用主板")),
     h("div", {class: "card"}, h("h2", {}, `停用主板（${dead.length}）`), h("p", {class: "soft"}, "坏主板里可能还有旧数据，修好后要先用维修流程清除才能再用。报废后请物理销毁存储芯片。"),
       table(["编号", "停用时间", "原因", "现在的主板"], dead.map(d => tr([h("code", {}, d.eui), when(d.retired_at), h("td", {class: "wrap"}, d.retire_reason || ""), h("code", {}, d.replaced_by || "—")])), "没有停用主板")),
-    h("div", {class: "card"}, h("h2", {}, "门锁固件"), table(["版本", "大小", "上传时间"], (images || []).map(i => tr([i.version, Math.round(i.size / 1024) + " KB", when(i.uploaded)])), "还没有上传固件"),
+    h("div", {class: "card"}, h("h2", {}, "门锁固件"), table(["版本", "大小", "收到时间", "来源"], (images || []).map(i => tr([i.version, Math.max(1, Math.round(i.size / 1024)) + " KB", when(i.uploaded), i.from_hq ? "总后台推送" : "本校上传"])), "还没有固件"),
       h("div", {class: "row"}, field("版本", ver), fw, btn("上传", async () => { if (!fw.files[0]) throw new Error("请先选择文件"); await post("/api/ota/images?version=" + encodeURIComponent(ver.value.trim()), fw.files[0]); open("stock"); })),
-      h("p", {class: "soft"}, "上传后在门锁详情里逐把升级。平台重启后需要重新上传。")));
+      h("p", {class: "soft"}, "收到固件不会自动升级。在下面按楼栋安排，或在门锁详情里单独升级一把。")),
+    upgradeCard(images || [], rolls));
   }],
 
   keys: ["密钥与审计", async page => {
@@ -609,6 +622,25 @@ async function lockDialog(id) {
       btn("删除该用户", async () => { if (await confirmBox("删除用户", `用户 ${g.user_id} 在这把锁上的全部授权都会删除。`)) { const j = await post(base + "/credentials", {action: "revoke_user", user_id: g.user_id}, {"Idempotency-Key": "web-" + crypto.getRandomValues(new Uint32Array(3)).join("-")}); jobDialog(j.job_id); } })])), "没有授权"),
     tools, h("h3", {}, "最近记录"), eventTable(hist.events), h("div", {class: "row end"}, h("button", {onclick: () => d.close()}, "关闭")));
   if (!d.open) d.showModal();
+}
+
+// Upgrades of whole buildings.
+function upgradeCard(images, rolls) {
+  const img = h("select", {}, [...images].reverse().map(i => h("option", {value: i.id}, i.version))), where = h("select", {}, [...places].sort((a, b) => byName(nameOf(a.building), nameOf(b.building))).map(b => h("option", {value: b.building}, nameOf(b.building)))), at = h("input", {type: "datetime-local"});
+  const change = (r, action, text) => btn(text, async () => { await post(`/iot/v1/rollouts/${r.id}/${action}`); open("stock"); }, action === "stop" ? "danger" : "");
+  const list = (title, rooms) => rooms.length ? `${title}：${rooms.slice(0, 12).join("、")}${rooms.length > 12 ? ` 等 ${rooms.length} 间` : ""}` : "";
+  return h("div", {class: "card"}, h("h2", {}, "整栋升级"), h("p", {class: "soft"}, "先升级一把，确认正常后再继续，升级期间不影响开门。离线的门锁等上线后自动继续，失败较多时会自动暂停。"),
+    images.length && places.length ? h("div", {class: "row"}, field("楼栋", where), field("升级到", img), field("开始时间（可不填）", at), btn("安排升级", async () => {
+      const b = places.find(x => x.building === where.value), start = at.value ? new Date(at.value) : null;
+      if (!(await confirmBox("整栋升级", `${nameOf(b.building)} 的联网门锁会升级到 ${img.selectedOptions[0].text}，${start ? when(start) + " 开始" : "现在开始"}。`, b.name))) return;
+      try { await post("/iot/v1/rollouts", {image_id: img.value, building: b.building, ...(start ? {start_at: start.toISOString()} : {})}); }
+      catch (e) { throw /unfinished/.test(e.message) ? new Error("这栋楼还有没做完的升级") : /no lock/.test(e.message) ? new Error("这栋楼没有需要升级到这个版本的联网门锁") : e; }
+      say("已安排"); open("stock");
+    }, "main")) : h("p", {class: "soft"}, "有了固件和楼栋以后，在这里安排。"),
+    rolls.length ? table(["楼栋", "版本", "进度", "状态", "说明", ""], rolls.slice(0, 20).map(r => tr([nameOf(r.building), r.version, `${r.done} / ${r.total}`,
+      h("span", {class: r.state === "paused" ? "bad" : r.state === "done" ? "good" : ""}, r.state === "active" && new Date(r.start_at) > new Date() ? when(r.start_at) + " 开始" : ROLL[r.state]),
+      h("td", {class: "wrap"}, [r.reason, ...(r.state === "active" ? [list("正在升级", r.running), list("等上线", r.offline)] : []), list("失败", r.failed_rooms), r.phone_only ? r.phone_only + " 把仅手机门锁不能远程升级" : ""].filter(Boolean).join("；") || "—"),
+      h("span", {}, r.state === "paused" && change(r, "resume", "继续"), ["active", "paused"].includes(r.state) && change(r, "stop", "停止"))]))) : null, rolls.length ? h("div", {class: "row"}, btn("刷新", () => open("stock"))) : null);
 }
 
 async function open(name, arg) {

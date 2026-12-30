@@ -54,8 +54,8 @@ func NewHQLink(address, code, version string) (*HQLink, error) {
 	if len(code) < 32 || strings.TrimSpace(code) != code {
 		return nil, errors.New("-hq requires SL_HQ_CODE, the access code of this school")
 	}
-	return &HQLink{url: strings.TrimRight(address, "/") + hqwire.Path, code: code, version: version,
-		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &HQLink{url: strings.TrimRight(address, "/"), code: code, version: version,
+		client: &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func (a *iotAPI) reportHQ(ctx context.Context, h *HQLink) {
@@ -65,6 +65,7 @@ func (a *iotAPI) reportHQ(ctx context.Context, h *HQLink) {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
+		case <-a.hqWake:
 		}
 		wait = hqwire.Every
 		err := a.hqRound(ctx, h)
@@ -93,6 +94,7 @@ func (a *iotAPI) hqRound(ctx context.Context, h *HQLink) error {
 		if r.Digest != h.sent {
 			r.State = st
 		}
+		r.Images, r.Access = a.hqImages(), a.hqAccessState()
 		more := !h.known
 		if h.known {
 			last, err := a.st.Events(store.EventQuery{Latest: true, Limit: 1})
@@ -112,11 +114,22 @@ func (a *iotAPI) hqRound(ctx context.Context, h *HQLink) error {
 				}
 			}
 		}
-		answer, err := h.send(ctx, &r)
+		var answer hqwire.Reply
+		err := h.send(ctx, h.url+hqwire.Path, &r, &answer)
 		if err != nil {
 			return err
 		}
 		h.known, h.cursor, h.sent = true, answer.Cursor, r.Digest
+		if answer.Access != nil {
+			if err := a.hqAsked(*answer.Access); err != nil {
+				return err
+			}
+		}
+		if answer.Images != nil {
+			if err := a.hqSyncImages(ctx, h, *answer.Images); err != nil {
+				return err
+			}
+		}
 		if answer.WantState {
 			h.sent, more = "", true
 		}
@@ -127,36 +140,45 @@ func (a *iotAPI) hqRound(ctx context.Context, h *HQLink) error {
 	return nil // the rest next time
 }
 
-func (h *HQLink) send(ctx context.Context, r *hqwire.Report) (hqwire.Reply, error) {
+func (h *HQLink) send(ctx context.Context, address string, in, out any) error {
 	var body bytes.Buffer
 	z := gzip.NewWriter(&body)
-	if err := json.NewEncoder(z).Encode(r); err != nil {
-		return hqwire.Reply{}, err
+	if err := json.NewEncoder(z).Encode(in); err != nil {
+		return err
 	}
 	if err := z.Close(); err != nil {
-		return hqwire.Reply{}, err
+		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, &body)
+	b, err := h.do(ctx, http.MethodPost, address, &body, 64<<10)
 	if err != nil {
-		return hqwire.Reply{}, err
+		return err
+	}
+	return json.Unmarshal(b, out)
+}
+
+func (h *HQLink) do(ctx context.Context, method, address string, body io.Reader, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, address, body)
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+h.code)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Content-Encoding", "gzip")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Encoding", "gzip")
+	}
 	rsp, err := h.client.Do(req)
 	if err != nil {
-		return hqwire.Reply{}, err
+		return nil, err
 	}
 	defer rsp.Body.Close()
-	text, err := io.ReadAll(io.LimitReader(rsp.Body, 4096))
+	b, err := io.ReadAll(io.LimitReader(rsp.Body, limit))
 	if err != nil {
-		return hqwire.Reply{}, err
+		return nil, err
 	}
-	var out hqwire.Reply
 	if rsp.StatusCode != 200 {
-		return out, fmt.Errorf("%s: %.200s", rsp.Status, strings.TrimSpace(string(text)))
+		return nil, fmt.Errorf("%s: %.200s", rsp.Status, strings.TrimSpace(string(b)))
 	}
-	return out, json.Unmarshal(text, &out)
+	return b, nil
 }
 
 // hqAlarm copies the allowed fields only. An alarm may name the user whose
@@ -230,7 +252,8 @@ func (a *iotAPI) hqStatus(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, map[string]any{"enabled": false})
 		return
 	}
+	access := a.hqAccessNow()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"enabled": true, "connected": h.err == "" && !h.lastOK.IsZero(), "last_ok": h.lastOK, "error": h.err})
+	writeJSON(w, 200, map[string]any{"enabled": true, "connected": h.err == "" && !h.lastOK.IsZero(), "last_ok": h.lastOK, "error": h.err, "access": access})
 }
