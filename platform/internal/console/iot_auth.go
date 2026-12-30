@@ -22,6 +22,7 @@ const (
 	roleOperator  = "operator"   // runs the devices
 	roleInstaller = "installer"  // registers new devices at the door
 	roleTech      = "technician" // also replaces and removes them
+	roleHQ        = "hq"         // head office console with access the operator gave, never a key
 )
 
 type principal struct{ Name, Role string }
@@ -31,6 +32,7 @@ type ctxKey int
 const (
 	ctxPrincipal ctxKey = iota
 	ctxNote
+	ctxInside // principal of a request made by this program, see as
 )
 
 func caller(r *http.Request) principal {
@@ -46,6 +48,9 @@ func note(r *http.Request, text string) {
 }
 
 func (a *iotAPI) identify(r *http.Request) (principal, bool) {
+	if p, ok := r.Context().Value(ctxInside).(principal); ok {
+		return p, true
+	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		token = r.Header.Get("X-Install-Token") // install.html

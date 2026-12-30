@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -25,6 +26,9 @@ func hqCall(method, path, body string, out any) error {
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("%s %s: %s", method, path, res.Status)
+	}
+	if out == nil {
+		return nil
 	}
 	return json.NewDecoder(res.Body).Decode(out)
 }
@@ -59,4 +63,56 @@ func hqCheck() {
 		return s.Link == "online" && s.Locks == len(ls) && s.Locks-s.Offline-s.Waiting == on && s.Gateways > 0 && s.FW[""] == 0,
 			fmt.Sprintf("%+v, school: %d of %d online", s, on, len(ls))
 	})
+}
+
+// hqAccess: ask, allow, open a door, command the building, take it back.
+func hqAccess() {
+	var schools []struct{ ID string }
+	must(hqCall("GET", "/hq/v1/schools", "", &schools))
+	school := "/hq/v1/schools/" + schools[0].ID
+	l := locks()[0]
+	open := fmt.Sprintf(`{"kind":"open","lock":"%s"}`, l.Lock)
+	refused := func(when string) {
+		if err := hqCall("POST", school+"/commands", open, nil); err == nil {
+			log.Fatalf("FAIL console may open a door %s", when)
+		}
+	}
+	refused("without access")
+	must(hqCall("POST", school+"/access", `{"reason":"联调","hours":1,"scope":["open","building"]}`, nil))
+	type status struct {
+		Access *struct{ ID, State string }
+	}
+	var s status
+	wait("the request reaches the school", 40*time.Second, func() (bool, string) {
+		must(call("GET", "/iot/v1/hq", nil, &s))
+		return s.Access != nil && s.Access.State == "pending", fmt.Sprintf("%+v", s.Access)
+	})
+	refused("before the school answered")
+	must(call("POST", "/iot/v1/hq/access", map[string]any{"id": s.Access.ID, "allow": true, "hours": 1}, nil))
+	run := func(what, body string) {
+		var c struct {
+			ID     string
+			Result *struct {
+				Status, Detail   string
+				Confirmed, Total int
+			}
+		}
+		wait(what, 45*time.Second, func() (bool, string) {
+			if c.ID == "" { // the decision is on its way
+				return false, fmt.Sprint(hqCall("POST", school+"/commands", body, &c))
+			}
+			must(hqCall("GET", "/hq/v1/commands/"+c.ID, "", &c))
+			if c.Result != nil && c.Result.Status != "ok" {
+				log.Fatalf("FAIL %s: %+v", what, *c.Result)
+			}
+			return c.Result != nil, "no result"
+		})
+	}
+	run("console opens a door", open)
+	run("console locks the building down", `{"kind":"building","building":"1","action":"lockdown"}`)
+	run("console releases the building", `{"kind":"building","building":"1","action":"release"}`)
+	must(call("DELETE", "/iot/v1/hq/access", nil, nil))
+	time.Sleep(2 * time.Second)
+	refused("after the school took the access back")
+	log.Print("ok   no access, no door")
 }

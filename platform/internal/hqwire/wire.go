@@ -1,6 +1,10 @@
 // Package hqwire is what a school's platform tells the head office console.
 // The school always calls; the console never connects to a school.
 //
+// What the console may ask for comes back in the answers: firmware to offer,
+// and a request for temporary access. The school decides about both, and it
+// alone checks every command against the access it gave.
+//
 // Only devices are in here. There is no field for a user number, a card, a
 // PIN, a key or a door opening, and none may be added: people and their
 // movements stay inside the school.
@@ -17,9 +21,14 @@ import (
 
 const (
 	Path     = "/hq/v1/report"
-	Every    = 30 * time.Second // a school reports this often
-	LostWhen = 2 * time.Minute  // and counts as disconnected after this long
-	MaxBody  = 16 << 20         // unpacked
+	Commands = "/hq/v1/commands/next"
+	Firmware = "/hq/v1/firmware/" // + image id
+	Hold     = 25 * time.Second   // the console keeps Commands open this long
+	MaxImage = 2 << 20            // one firmware file
+	Fresh    = 20 * time.Second   // a command not picked up by then is dropped
+	Every    = 30 * time.Second   // a school reports this often
+	LostWhen = 2 * time.Minute    // and counts as disconnected after this long
+	MaxBody  = 16 << 20           // unpacked
 )
 
 // What is behind a door. The letters draw a building without its details.
@@ -89,9 +98,77 @@ type Report struct {
 	Alarms []Alarm `json:"alarms,omitempty"`
 	// The feed started over (new database): forget the position.
 	Restart bool `json:"restart,omitempty"`
+
+	Images []string     `json:"images,omitempty"` // firmware from the console the school has
+	Access *AccessState `json:"access,omitempty"` // what the school decided
+}
+
+// Access of the console to this school, for one named person.
+const (
+	Pending  = "pending"
+	Granted  = "granted"
+	Denied   = "denied"
+	Revoked  = "revoked"  // taken back by the school
+	Canceled = "canceled" // given back by the console, or never answered
+	Expired  = "expired"
+
+	ScopeOpen     = "open"     // open one door
+	ScopeBuilding = "building" // emergency open, lockdown and release of a building
+)
+
+type AccessRequest struct {
+	ID       string   `json:"id"`
+	By       string   `json:"by"`
+	Reason   string   `json:"reason"`
+	Hours    int      `json:"hours"`
+	Scope    []string `json:"scope"`
+	Canceled bool     `json:"canceled,omitempty"`
+}
+
+type AccessState struct {
+	ID    string    `json:"id"`
+	State string    `json:"state"`
+	Until time.Time `json:"until,omitzero"`
+}
+
+type Image struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Size    int    `json:"size"`
+	SHA256  string `json:"sha256"`
+}
+
+type Command struct {
+	ID       string `json:"id"`
+	Access   string `json:"access"`
+	Kind     string `json:"kind"` // a Scope
+	Lock     string `json:"lock,omitempty"`
+	Building string `json:"building,omitempty"`
+	Action   string `json:"action,omitempty"`
+}
+
+type Result struct {
+	ID        string   `json:"id"`
+	Status    string   `json:"status"` // ok, rejected, failed, partly
+	Detail    string   `json:"detail,omitempty"`
+	Confirmed int      `json:"confirmed,omitempty"`
+	Total     int      `json:"total,omitempty"`
+	Rooms     []string `json:"rooms,omitempty"` // that did not confirm
+}
+
+type Exchange struct {
+	Results []Result `json:"results,omitempty"`
+	Wait    bool     `json:"wait"`
+}
+
+type Orders struct {
+	Commands []Command `json:"commands"`
 }
 
 type Reply struct {
 	Cursor    uint64 `json:"cursor"`
 	WantState bool   `json:"want_state,omitempty"`
+
+	Images *[]Image       `json:"images,omitempty"` // all that are offered; nil from an older console
+	Access *AccessRequest `json:"access,omitempty"` // the latest one
 }

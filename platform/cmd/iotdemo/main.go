@@ -9,6 +9,7 @@
 //	iotdemo queue      submit while a room is out of reach (platform is then killed)
 //	iotdemo hq-add     create the school in the head office console, print its access code
 //	iotdemo hq-check   the console shows the same locks as the school
+//	iotdemo hq-access  the console opens a door, but only while the school allows it
 //	iotdemo queue-done after the restart: everything arrives, history is complete
 package main
 
@@ -62,7 +63,7 @@ func call(method, path string, body, out any, header ...string) error {
 		return err
 	}
 	token := os.Getenv("SL_IOT_TOKEN") // what an integrating system holds
-	if strings.HasPrefix(path, "/api/") {
+	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/iot/v1/hq") {
 		token = os.Getenv("SL_OPS_TOKEN")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -418,7 +419,7 @@ func main() {
 	flag.Parse()
 	layout = simnet.Layout{Building: 1, Floors: *floors, Rooms: *rooms, LocksPerGW: *perGW}
 	steps := map[string]func(){"setup": setup, "bulk": bulk, "remote": remote, "offline": offline, "queue": queue, "queue-done": queueDone,
-		"hq-add": hqAdd, "hq-check": hqCheck}
+		"hq-add": hqAdd, "hq-check": hqCheck, "hq-access": hqAccess}
 	for _, s := range flag.Args() {
 		f := steps[s]
 		if f == nil {

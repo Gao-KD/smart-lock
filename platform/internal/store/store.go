@@ -8,6 +8,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -39,6 +40,9 @@ var (
 	bWeChat = []byte("wechat")    // user -> Binding
 	bWhoIs  = []byte("wechat_of") // identity -> user
 	bFW     = []byte("firmware")  // lock -> version it reported last
+	bImages = []byte("images")    // id -> Image
+	bImgBin = []byte("image_bin") // id -> the file
+	bDocs   = []byte("docs")      // name -> small JSON documents
 )
 
 // Event is one line of the feed. Seq only grows and is never reused, so an
@@ -106,7 +110,7 @@ func Open(path string, secret []byte) (*Store, error) {
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bEvents, bEvLock, bSeen, bAudit, bKeys, bJobs, bIdem, bOps, bOpen, bJobOps, bGrants, bPhone, bWeChat, bWhoIs, bFW} {
+		for _, b := range [][]byte{bEvents, bEvLock, bSeen, bAudit, bKeys, bJobs, bIdem, bOps, bOpen, bJobOps, bGrants, bPhone, bWeChat, bWhoIs, bFW, bImages, bImgBin, bDocs} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -436,6 +440,54 @@ func (s *Store) SetFirmware(lock uint64, version string) error {
 func (s *Store) Firmware(f func(lock uint64, version string)) error {
 	return s.db.View(func(tx *bolt.Tx) error {
 		return tx.Bucket(bFW).ForEach(func(k, v []byte) error { f(binary.BigEndian.Uint64(k), string(v)); return nil })
+	})
+}
+
+// Image is a lock firmware file.
+type Image struct {
+	ID       string    `json:"id"`
+	Version  string    `json:"version"`
+	Uploaded time.Time `json:"uploaded"`
+	FromHQ   bool      `json:"from_hq,omitempty"`
+}
+
+func (s *Store) PutImage(m Image, data []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return errors.Join(put(tx.Bucket(bImages), []byte(m.ID), m), tx.Bucket(bImgBin).Put([]byte(m.ID), data))
+	})
+}
+
+func (s *Store) DeleteImage(id string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return errors.Join(tx.Bucket(bImages).Delete([]byte(id)), tx.Bucket(bImgBin).Delete([]byte(id)))
+	})
+}
+
+func (s *Store) Images(f func(m Image, data []byte)) error {
+	return s.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bImages).ForEach(func(k, v []byte) error {
+			var m Image
+			if err := json.Unmarshal(v, &m); err != nil {
+				return err
+			}
+			f(m, bytes.Clone(tx.Bucket(bImgBin).Get(k)))
+			return nil
+		})
+	})
+}
+
+// PutDoc and Doc keep one JSON document under a name.
+func (s *Store) PutDoc(name string, v any) error {
+	return s.db.Update(func(tx *bolt.Tx) error { return put(tx.Bucket(bDocs), []byte(name), v) })
+}
+
+// Doc leaves v alone if there is none.
+func (s *Store) Doc(name string, v any) error {
+	return s.db.View(func(tx *bolt.Tx) error {
+		if b := tx.Bucket(bDocs).Get([]byte(name)); b != nil {
+			return json.Unmarshal(b, v)
+		}
+		return nil
 	})
 }
 

@@ -28,11 +28,13 @@ import (
 
 	"github.com/Gao-KD/smart-lock/common/slpgo/slp"
 	"github.com/Gao-KD/smart-lock/platform/internal/dispatch"
+	"github.com/Gao-KD/smart-lock/platform/internal/hqwire"
+	"github.com/Gao-KD/smart-lock/platform/internal/store"
 )
 
 const (
 	otaBlock      = 2048 // fits the nRF52 gateway's MQTT_RX_MAX as base64
-	otaMaxImage   = 2 << 20
+	otaMaxImage   = hqwire.MaxImage
 	otaMaxRetries = 3
 	otaBusyRetry  = 15 * time.Second
 )
@@ -43,6 +45,7 @@ type otaImage struct {
 	Size     int       `json:"size"`
 	SHA256   string    `json:"sha256"`
 	Uploaded time.Time `json:"uploaded"`
+	FromHQ   bool      `json:"from_hq,omitempty"`
 	ver      []byte
 	data     []byte
 	hash     [32]byte
@@ -88,7 +91,7 @@ func parseFwVer(s string) ([]byte, error) {
 	return out, nil
 }
 
-func (c *Console) addImage(version string, data []byte) (*otaImage, error) {
+func (c *Console) addImage(version string, data []byte, fromHQ bool, uploaded time.Time) (*otaImage, error) {
 	ver, err := parseFwVer(version)
 	if err != nil {
 		return nil, err
@@ -96,16 +99,30 @@ func (c *Console) addImage(version string, data []byte) (*otaImage, error) {
 	if len(data) == 0 || len(data) > otaMaxImage {
 		return nil, fmt.Errorf("image must be 1 byte .. %d bytes", otaMaxImage)
 	}
-	img := &otaImage{Version: version, Size: len(data), Uploaded: time.Now(), ver: ver, data: data, hash: sha256.Sum256(data)}
+	img := newImage(version, ver, data, fromHQ, uploaded)
+	if c.iot != nil {
+		if err := c.iot.st.PutImage(store.Image{ID: img.ID, Version: version, Uploaded: uploaded, FromHQ: fromHQ}, data); err != nil {
+			return nil, err
+		}
+	}
+	c.keepImage(img)
+	return img, nil
+}
+
+func newImage(version string, ver, data []byte, fromHQ bool, uploaded time.Time) *otaImage {
+	img := &otaImage{Version: version, Size: len(data), Uploaded: uploaded, FromHQ: fromHQ, ver: ver, data: data, hash: sha256.Sum256(data)}
 	img.SHA256 = hex.EncodeToString(img.hash[:])
 	img.ID = img.SHA256[:12]
+	return img
+}
+
+func (c *Console) keepImage(img *otaImage) {
 	c.ops.mu.Lock()
+	defer c.ops.mu.Unlock()
 	if c.ops.images == nil {
 		c.ops.images = map[string]*otaImage{}
 	}
 	c.ops.images[img.ID] = img
-	c.ops.mu.Unlock()
-	return img, nil
 }
 
 func (c *Console) startOTA(eui uint64, imageID string, applyAt time.Time) (*otaSession, error) {
@@ -238,6 +255,9 @@ func (c *Console) otaOnUplink(eui uint64, m *slp.AppMsg) {
 	c.ops.mu.Lock()
 	state, beginMsg, applyMsg := s.State, s.beginMsg, s.applyMsg
 	c.ops.mu.Unlock()
+	if state == "aborted" {
+		return
+	}
 	switch {
 	case m.Cmd == slp.RspResult && m.MsgID == beginMsg && state == "begin":
 		res, _ := m.U8(slp.TLVResult)
@@ -316,6 +336,10 @@ func (c *Console) onOTAProgress(gateway string, payload []byte) {
 		return
 	}
 	c.ops.mu.Lock()
+	if s.State == "aborted" {
+		c.ops.mu.Unlock()
+		return
+	}
 	s.Offset, s.Updated = p.NextOffset, time.Now()
 	c.ops.mu.Unlock()
 	switch p.State {
@@ -350,7 +374,7 @@ func (c *Console) registerOTA(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		img, err := c.addImage(r.URL.Query().Get("version"), data)
+		img, err := c.addImage(r.URL.Query().Get("version"), data, false, time.Now())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

@@ -28,6 +28,10 @@ var (
 	bCodes   = []byte("codes")   // sha256(access code) -> id
 	bStates  = []byte("states")  // id -> hqwire.State
 	bAlarms  = []byte("alarms")  // seq -> Alarm
+	bUsers   = []byte("users")   // sha256(key) -> User
+	bAudit   = []byte("audit")   // seq -> Audit
+	bImages  = []byte("images")  // id -> image
+	bImgBin  = []byte("image_bin")
 
 	errUnknown  = errors.New("no such school")
 	errName     = errors.New("name of 1 to 40 characters required")
@@ -49,6 +53,10 @@ type school struct {
 	Code   []byte `json:"code"` // digest
 	Digest string `json:"digest,omitempty"`
 	Cursor uint64 `json:"cursor,omitempty"`
+
+	Offers []string `json:"offers,omitempty"` // firmware for this school
+	Has    []string `json:"has,omitempty"`    // what it fetched
+	Access *access  `json:"access,omitempty"` // the latest request
 }
 
 type Alarm struct {
@@ -67,8 +75,9 @@ type store struct {
 	db  *bolt.DB
 	now func() time.Time
 
-	mu  sync.Mutex
-	all map[string]*entry
+	mu     sync.Mutex
+	all    map[string]*entry
+	images map[string]image
 }
 
 func openStore(path string) (*store, error) {
@@ -76,12 +85,20 @@ func openStore(path string) (*store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	s := &store{db: db, now: time.Now, all: map[string]*entry{}}
+	s := &store{db: db, now: time.Now, all: map[string]*entry{}, images: map[string]image{}}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bSchools, bCodes, bStates, bAlarms} {
+		for _, b := range [][]byte{bSchools, bCodes, bStates, bAlarms, bUsers, bAudit, bImages, bImgBin} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
+		}
+		if err := tx.Bucket(bImages).ForEach(func(k, v []byte) error {
+			var m image
+			err := json.Unmarshal(v, &m)
+			s.images[string(k)] = m
+			return err
+		}); err != nil {
+			return err
 		}
 		return tx.Bucket(bSchools).ForEach(func(k, v []byte) error {
 			e := &entry{}
@@ -175,6 +192,7 @@ func (s *store) newCode(id string) (string, error) {
 	}
 	c := *e
 	c.Tenant = ""
+	c.Access = c.Access.cancel()
 	return s.recode(&c)
 }
 
@@ -297,6 +315,11 @@ func (s *store) report(id string, r *hqwire.Report) (hqwire.Reply, error) {
 	if r.State != nil {
 		e.Digest, e.StateAt, e.sum = r.State.Digest(), now, summarise(r.State)
 	}
+	e.Has = r.Images
+	decided := e.Access.follow(r.Access, now)
+	if decided != nil {
+		e.Access = decided
+	}
 	var alarms []hqwire.Alarm
 	switch {
 	case r.Restart:
@@ -310,6 +333,11 @@ func (s *store) report(id string, r *hqwire.Report) (hqwire.Reply, error) {
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		if r.State != nil {
 			if err := putJSON(tx.Bucket(bStates), []byte(id), r.State); err != nil {
+				return err
+			}
+		}
+		if decided != nil {
+			if err := addAudit(tx, Audit{At: now, Actor: decided.By, School: e.Name, Action: "access." + decided.State, Detail: decided.text()}); err != nil {
 				return err
 			}
 		}
@@ -329,7 +357,14 @@ func (s *store) report(id string, r *hqwire.Report) (hqwire.Reply, error) {
 		return hqwire.Reply{}, err
 	}
 	s.all[id] = &e
-	return hqwire.Reply{Cursor: e.Cursor, WantState: e.Digest != r.Digest}, nil
+	offers := s.offers(&e)
+	out := hqwire.Reply{Cursor: e.Cursor, WantState: e.Digest != r.Digest, Images: &offers}
+	if e.Access != nil {
+		q := e.Access.AccessRequest
+		q.Canceled = e.Access.State == hqwire.Canceled
+		out.Access = &q
+	}
+	return out, nil
 }
 
 func (s *store) state(id string) (json.RawMessage, error) {

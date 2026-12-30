@@ -43,6 +43,13 @@ type iotAPI struct {
 	orders   map[string]*workOrder     // handed to a person instead of a ticket
 	logins   chan struct{}
 	nextGC   time.Time
+
+	mux      http.Handler
+	rollMu   sync.Mutex
+	rollouts []*rollout
+	hqMu     sync.Mutex
+	hqAccess hqAccess
+	hqWake   chan struct{} // report now
 }
 type remoteOpen struct {
 	user  uint32
@@ -88,15 +95,17 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	if err := wx.check(c.Store); err != nil {
 		return nil, err
 	}
-	a := &iotAPI{wx: wx, accounts: make(map[[32]byte]account), codes: make(map[[32]byte]bindingCode), orders: make(map[string]*workOrder), logins: make(chan struct{}, 32), c: c, fl: c.Reg.Fleet, st: c.Store, partner: partner, operator: operator, tickets: make(map[[32]byte]*permission), sessions: make(map[[32]byte]*permission), receipts: make(map[[32]byte]confirmation), staff: make(map[string]fieldChallenge), remote: make(map[uint32]remoteOpen)}
+	a := &iotAPI{wx: wx, accounts: make(map[[32]byte]account), codes: make(map[[32]byte]bindingCode), orders: make(map[string]*workOrder), logins: make(chan struct{}, 32), hqWake: make(chan struct{}, 1), c: c, fl: c.Reg.Fleet, st: c.Store, partner: partner, operator: operator, tickets: make(map[[32]byte]*permission), sessions: make(map[[32]byte]*permission), receipts: make(map[[32]byte]confirmation), staff: make(map[string]fieldChallenge), remote: make(map[uint32]remoteOpen)}
 	c.fleetOnly, c.iot = true, a
 	a.recall()
 	a.reconcile()
 
 	mux := http.NewServeMux()
+	a.mux = mux
 	route := func(pattern string, h http.HandlerFunc, roles ...string) { mux.Handle(pattern, a.allow(h, roles...)) }
 	// What an integrating system uses. An operator can do the same by hand.
 	both := []string{rolePartner, roleOperator}
+	remote := []string{rolePartner, roleOperator, roleHQ}
 	route("GET /iot/v1/me", a.whoami, rolePartner, roleOperator, roleTech, roleInstaller)
 	route("GET /iot/v1/locks", a.locks, both...)
 	route("GET /iot/v1/locks/{lock}", a.device, both...)
@@ -108,10 +117,10 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	route("GET /iot/v1/locks/{lock}/access", a.lockAccess, both...)
 	route("POST /iot/v1/locks/{lock}/credentials", a.credential, both...)
 	route("GET /iot/v1/events", a.events, both...)
-	route("POST /iot/v1/locks/{lock}/unlock", a.unlock, both...)
-	route("GET /iot/v1/commands/{id}", a.command, both...)
-	route("POST /iot/v1/buildings/{building}/{action}", a.building, both...)
-	route("GET /iot/v1/operations/{id}", a.operation, both...)
+	route("POST /iot/v1/locks/{lock}/unlock", a.unlock, remote...)
+	route("GET /iot/v1/commands/{id}", a.command, remote...)
+	route("POST /iot/v1/buildings/{building}/{action}", a.building, remote...)
+	route("GET /iot/v1/operations/{id}", a.operation, remote...)
 	route("POST /iot/v1/locks/{lock}/tickets", a.ticket, both...)
 	route("DELETE /iot/v1/locks/{lock}/users/{user}/phone", a.revoke, both...)
 
@@ -126,6 +135,11 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	route("POST /iot/v1/locks/{lock}/info", a.deviceInfo, roleOperator)
 	route("GET /iot/v1/audit", a.auditList, roleOperator)
 	route("GET /iot/v1/hq", a.hqStatus, roleOperator)
+	route("POST /iot/v1/hq/access", a.hqDecide, roleOperator)
+	route("DELETE /iot/v1/hq/access", a.hqRevoke, roleOperator)
+	route("GET /iot/v1/rollouts", a.rolloutList, roleOperator)
+	route("POST /iot/v1/rollouts", a.rolloutAdd, roleOperator)
+	route("POST /iot/v1/rollouts/{id}/{action}", a.rolloutAct, roleOperator)
 	route("GET /iot/v1/orders", a.orderList, roleOperator)
 	route("DELETE /iot/v1/orders/{id}", a.orderRevoke, roleOperator)
 	route("GET /iot/v1/bindings", a.bindingList, roleOperator)
@@ -219,6 +233,9 @@ func (a *iotAPI) recall() {
 		a.c.ops.device(eui).FwVer = version
 		a.c.ops.mu.Unlock()
 	}); err != nil {
+		log.Printf("iot store: %v", err)
+	}
+	if err := a.recallOTA(); err != nil {
 		log.Printf("iot store: %v", err)
 	}
 	for _, d := range a.fl.List(fleet.KindLock, "") {
