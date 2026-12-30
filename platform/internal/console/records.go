@@ -207,6 +207,9 @@ func (c *Console) onRecord(eui uint64, l *LockView, m *slp.AppMsg) {
 func (c *Console) RunBackground(ctx context.Context) {
 	if c.iot != nil {
 		go c.iot.run(ctx)
+		if c.HQ != nil {
+			go c.iot.reportHQ(ctx, c.HQ)
+		}
 	}
 	t := time.NewTicker(time.Second)
 	defer t.Stop()

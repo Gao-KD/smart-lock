@@ -125,6 +125,7 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 	route("GET /iot/v1/locks/{lock}/info", a.deviceInfo, roleOperator)
 	route("POST /iot/v1/locks/{lock}/info", a.deviceInfo, roleOperator)
 	route("GET /iot/v1/audit", a.auditList, roleOperator)
+	route("GET /iot/v1/hq", a.hqStatus, roleOperator)
 	route("GET /iot/v1/orders", a.orderList, roleOperator)
 	route("DELETE /iot/v1/orders/{id}", a.orderRevoke, roleOperator)
 	route("GET /iot/v1/bindings", a.bindingList, roleOperator)
@@ -213,6 +214,13 @@ func (c *Console) IoTHandler(partner, operator string, wx WeChatConfig) (http.Ha
 
 // recall loads what earlier runs stored about each lock's log and link.
 func (a *iotAPI) recall() {
+	if err := a.st.Firmware(func(eui uint64, version string) {
+		a.c.ops.mu.Lock()
+		a.c.ops.device(eui).FwVer = version
+		a.c.ops.mu.Unlock()
+	}); err != nil {
+		log.Printf("iot store: %v", err)
+	}
 	for _, d := range a.fl.List(fleet.KindLock, "") {
 		e, _, err := fleet.ParseEUI(d.EUI)
 		if err != nil || d.Building == "" {

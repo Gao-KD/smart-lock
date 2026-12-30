@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,11 @@ func main() {
 	offline := flag.Duration("offline-after", 95*time.Minute, "lock shown offline after this long without uplink (3 heartbeats + margin)")
 	iot := flag.Bool("iot", false, "on-premise IoT API only, without simulator or legacy endpoints")
 	keepDays := flag.Int("keep-days", 180, "-iot: days to keep events, audit entries and finished jobs (0 = forever)")
+	hqURL := flag.String("hq", "", "-iot: address of the head office console this school reports to, e.g. https://hq.example.com (access code in SL_HQ_CODE)")
 	flag.Parse()
+	if *hqURL != "" && !*iot {
+		log.Fatal("-hq requires -iot")
+	}
 	if *iot {
 		if *fleetDir == "" || *embedded != "" || *tenant == "" || strings.ContainsAny(*tenant, "/+#") {
 			log.Fatal("-iot requires -fleet, valid -tenant and no embedded broker")
@@ -140,6 +145,11 @@ func main() {
 			log.Fatal(err)
 		}
 		handler = h
+		if *hqURL != "" {
+			if con.HQ, err = console.NewHQLink(*hqURL, os.Getenv("SL_HQ_CODE"), version()); err != nil {
+				log.Fatal(err)
+			}
+		}
 	} else {
 		handler = con.Handler()
 	}
@@ -198,6 +208,22 @@ func main() {
 		*httpAddr, *building, *floors, *rooms, layout.Gateways())
 	srv := &http.Server{Addr: *httpAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 65 * time.Second}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// version is the source revision this program was built from.
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	set := map[string]string{}
+	for _, s := range info.Settings {
+		set[s.Key] = s.Value
+	}
+	if len(set["vcs.revision"]) < 7 || len(set["vcs.time"]) < 10 {
+		return ""
+	}
+	return set["vcs.time"][:10] + " " + set["vcs.revision"][:7]
 }
 
 func flagWasSet(name string) bool {

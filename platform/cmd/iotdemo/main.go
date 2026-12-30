@@ -7,6 +7,8 @@
 //	iotdemo remote     remote unlock of many doors, whole-building commands
 //	iotdemo offline    a gateway fails: the backup takes over
 //	iotdemo queue      submit while a room is out of reach (platform is then killed)
+//	iotdemo hq-add     create the school in the head office console, print its access code
+//	iotdemo hq-check   the console shows the same locks as the school
 //	iotdemo queue-done after the restart: everything arrives, history is complete
 package main
 
@@ -415,7 +417,8 @@ func main() {
 	log.SetFlags(log.Ltime)
 	flag.Parse()
 	layout = simnet.Layout{Building: 1, Floors: *floors, Rooms: *rooms, LocksPerGW: *perGW}
-	steps := map[string]func(){"setup": setup, "bulk": bulk, "remote": remote, "offline": offline, "queue": queue, "queue-done": queueDone}
+	steps := map[string]func(){"setup": setup, "bulk": bulk, "remote": remote, "offline": offline, "queue": queue, "queue-done": queueDone,
+		"hq-add": hqAdd, "hq-check": hqCheck}
 	for _, s := range flag.Args() {
 		f := steps[s]
 		if f == nil {

@@ -280,7 +280,7 @@ const eventTable = es => table(["时间", "位置", "类型", "结果", "用户�
 
 const PAGES = {
   overview: ["楼栋", async (page, arg) => {
-    const [locks, gws, alarms] = await Promise.all([get("/iot/v1/locks"), get("/iot/v1/gateways"), get("/iot/v1/events?latest=1&type=alarm&limit=10")]);
+    const [locks, gws, alarms, hq] = await Promise.all([get("/iot/v1/locks"), get("/iot/v1/gateways"), get("/iot/v1/events?latest=1&type=alarm&limit=10"), ops() ? get("/iot/v1/hq") : {}]);
     if (arg) { view.building = arg; view.room = ""; }
     const count = k => locks.filter(l => condition(l) === k).length, placed = gws.filter(g => g.state === "installed"), gwOff = placed.filter(g => !g.online),
       todo = locks.reduce((n, l) => n + l.pending_changes, 0);
@@ -302,7 +302,8 @@ const PAGES = {
       figure(locks.length, "已安装门锁", false, () => open("locks")), figure(count("off"), "离线门锁", true, () => open("locks", "offline")),
       figure(locks.filter(l => l.battery_low).length, "电量低", true, () => open("locks", "low")), figure(count("wait"), "等待绑定", false, () => open("locks", "waiting")),
       figure(todo, "未下发的授权变更", false, () => open("locks", "pending")), figure(gwOff.length + " / " + placed.length, "离线网关", gwOff.length > 0, () => open("gateways")));
-    const head = h("div", {class: "head"}, h("div", {}, h("h1", {}, me.site || me.tenant), h("span", {class: "soft"}, all.length ? `${all.length} 栋楼，${all.reduce((n, b) => n + b.rooms.length, 0)} 间房` : "还没有楼栋")),
+    const head = h("div", {class: "head"}, h("div", {}, h("h1", {}, me.site || me.tenant), h("span", {class: "soft"}, all.length ? `${all.length} 栋楼，${all.reduce((n, b) => n + b.rooms.length, 0)} 间房` : "还没有楼栋"),
+      hq.enabled && h("div", {class: hq.connected ? "soft" : "warn", title: hq.error || null}, hq.connected ? "总后台：已连接" : "总后台：未连接，最近上报 " + when(hq.last_ok) + "，不影响本校使用")),
       ops() && h("button", {class: "main", "data-k": "add", onclick: () => buildingDialog()}, "新增楼栋"));
     if (!all.length) {
       page(head, h("div", {class: "card"}, h("h2", {}, "先建楼栋"), h("p", {}, "填好校区、楼栋、楼层和房间后，安装人员在小程序里直接选房间，不用手写。"),

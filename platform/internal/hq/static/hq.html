@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>门锁总后台</title>
+<style>
+:root{--bg:#fff;--card:#fff;--ink:#14302b;--soft:#566b66;--line:#dbe4e1;--panel:#eef4f2;--main:#096c59;--bad:#a93422;--warn:#8a5a00;--good:#1c6b3c;
+  --wall:#12352e;--ok:#d6ebe3;--off:#ff7a2f;--low:#ffd24d;--wait:#456c62;--phone:#7fb5a4;--none:#1f4a41}
+@media (prefers-color-scheme:dark){:root{--bg:#101917;--card:#16211f;--ink:#e4eeeb;--soft:#9fb3ae;--line:#2d3d39;--panel:#1b2a27;--main:#1f7f6b;--bad:#f0917f;--warn:#e3b45a;--good:#77c796;--wall:#0b231e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;display:flex;flex-wrap:wrap;min-height:100vh}
+header{flex:1 0 200px;background:#12352e;color:#fff;padding:22px 14px;display:flex;flex-direction:column;gap:20px}
+header b{font-size:19px;padding:0 10px}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+nav button{flex:1 0 max(96px,calc((300px - 100%)*999));max-width:100%;text-align:left;background:none;border:0;color:#fff;min-height:42px;padding:7px 12px;border-radius:8px}
+nav button:hover{background:#1f4a41}nav button.on{background:#2d6256}
+#who{margin-top:auto;padding:0 10px;color:#b9d3cb;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#who button{background:none;border-color:#47736a;color:#fff}
+main{flex:999 1 560px;min-width:0;padding:26px clamp(16px,2.4vw,36px) 80px}
+h1{font-size:28px;line-height:1.25;margin:0}h2{font-size:20px;margin:0 0 14px}h3{font-size:16px;margin:24px 0 8px}
+.head{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:18px}
+.figures{display:flex;flex-wrap:wrap;gap:4px 14px;border-block:1px solid var(--line);padding:10px 0;margin-bottom:22px}
+.figure{border:0;background:none;text-align:left;padding:6px 18px 6px 0}
+.figure strong{display:block;font-size:28px;line-height:1.2}.figure span{color:var(--soft)}.figure:hover span{text-decoration:underline}
+.campuses{display:flex;flex-wrap:wrap;gap:18px 34px;margin-bottom:24px}.campuses h2{font-size:16px;margin:0 0 8px}
+.blocks{display:flex;flex-wrap:wrap;gap:10px}
+.block{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;text-align:left;border:2px solid var(--line);border-radius:10px;padding:10px;line-height:1.4}
+.block:hover{background:var(--panel)}.block.on{border-color:var(--main);background:var(--panel)}.block b{margin-top:8px}.block span{font-size:13px}
+.facade{background:var(--wall);border-radius:3px 3px 0 0;display:block}
+path.ok{fill:var(--ok)}path.off{fill:var(--off)}path.low{fill:var(--low)}path.wait{fill:var(--wait)}path.phone{fill:var(--phone)}path.none{fill:var(--none)}
+.split{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start;margin-bottom:26px}.grow{flex:999 1 500px;min-width:0}
+.row.bar{align-items:center;margin-top:0}.row.bar h2{margin:0 8px 0 0}
+.chip{display:inline-flex;align-items:center;gap:7px;border-radius:20px}.chip.on{background:#12352e;color:#fff}
+.chip i{width:12px;height:12px;border-radius:3px;border:1px solid #12352e}
+.hint{background:var(--panel);border-radius:10px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.front{background:var(--wall);border-radius:12px 12px 0 0;padding:16px;display:flex;flex-direction:column;gap:10px}
+.level{display:flex;gap:10px}.level>span{flex:0 0 38px;color:#cfe3dc;font-size:13px;padding-top:7px}
+.level>div{flex:1;min-width:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:4px}
+.door{height:36px;border:0;border-radius:4px;padding:0 2px;font-size:12px;overflow:hidden}
+.door.on{box-shadow:0 0 0 2px var(--wall),0 0 0 5px #fff}.door.dim{opacity:.22}
+.ok{background:var(--ok);color:#12352e}.off{background:var(--off);color:#261000}.low{background:var(--low);color:#2b2000}.wait{background:var(--wait);color:#fff}.phone{background:var(--phone);color:#0c2620}.none{background:var(--none);color:#cfe3dc}
+.row.under{border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;padding:12px 16px;margin:0;align-items:center}.row.under .last{margin-left:auto}
+.side{flex:1 1 275px;min-width:0;background:var(--panel);border-radius:12px;padding:20px}.side h2{font-size:24px;margin:0}.side p{margin:4px 0 12px}
+.tag{display:inline-block;padding:2px 12px;border-radius:6px;font-weight:700}
+dl{display:grid;grid-template-columns:66px minmax(0,1fr);gap:6px 10px}dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;color:var(--soft);font-weight:500}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.wrap{white-space:normal;min-width:180px;overflow-wrap:anywhere}
+tr.link{cursor:pointer}tr.link:hover{background:var(--panel)}
+code{font-size:13px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 14px}
+button.main{background:var(--main);border-color:var(--main);color:#fff}
+button.danger{border-color:var(--bad);color:var(--bad)}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--main);outline-offset:2px}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px;max-width:100%}
+textarea{width:100%;min-height:150px;font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0}
+label{display:inline-flex;flex-direction:column;gap:3px;color:var(--soft);font-size:13px}
+label>*{color:var(--ink);font-size:15px}
+label.check{flex-direction:row;align-items:center;gap:8px}
+.soft{color:var(--soft)}.bad{color:var(--bad)}.warn{color:var(--warn)}.good{color:var(--good)}
+.note{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:10px;max-width:min(90vw,640px);z-index:9}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:min(940px,95vw);max-height:92vh;padding:22px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog.small{width:min(460px,94vw)}
+.end{justify-content:flex-end}
+.token{font-family:ui-monospace,monospace;overflow-wrap:anywhere;background:var(--bg);padding:12px;border-radius:8px;user-select:all}
+.front.round{border-radius:12px}.back{border:0;background:none;color:var(--main);padding:4px 0;margin-bottom:4px}
+.school{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;text-align:left;padding:16px 8px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center}
+.school:hover{background:var(--panel)}.school.stale .city{opacity:.5}.school .who{flex:1 1 170px}.school .sum{flex:0 1 130px}.who span,.sum span,.who b,.sum b{display:block;font-size:14px}.school .who b,.school .sum b{font-size:18px}
+.city{flex:2 1 230px;display:flex;flex-wrap:wrap;gap:7px;align-items:flex-end}
+.legend span{display:inline-flex;align-items:center;gap:6px;margin-right:14px}.legend i{width:13px;height:13px;border-radius:3px;border:1px solid #12352e}
+.todo h2{font-size:20px}.todo button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:10px 0}.todo button:hover b{text-decoration:underline}.todo button b,.todo button span{display:block}.todo button span{font-size:14px;color:var(--soft)}
+@media (max-width:820px){.todo{order:-1}}
+.hint.alert{border:1px solid var(--bad)}
+</style>
+</head>
+<body>
+<header><b>门锁总后台</b><nav id="nav"></nav><span id="who" class="soft"></span></header>
+<main id="page"></main>
+<dialog id="dlg"></dialog>
+<dialog id="ask" class="small"></dialog>
+<script>
+"use strict";
+// Every text from the server goes through h(), which never parses HTML.
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else if (k === "value" || k === "checked" || k === "disabled") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(3)) if (c != null && c !== false) e.append(c.nodeType ? c : String(c));
+  return e;
+}
+const fill = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter(k => k != null && k !== false));
+let key = sessionStorage.getItem("hq.key") || "", tab = "", timer = 0, turn = 0;
+
+const ERR = {401: "密钥无效、已停用，或没有这项权限", 404: "没有找到", 429: "请求太多，请稍后重试", 503: "暂时发不出去，请检查消息服务后重试"};
+async function api(method, path, body, headers = {}) {
+  const raw = body instanceof Blob || body instanceof ArrayBuffer;
+  let r;
+  try {
+    r = await fetch(path, {method, headers: {Authorization: "Bearer " + key, ...(body && !raw ? {"Content-Type": "application/json"} : {}), ...headers},
+      body: body === undefined ? undefined : raw ? body : JSON.stringify(body)});
+  } catch { throw new Error("连不上平台，请检查网络"); }
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* plain text error */ }
+  if (r.ok) return data;
+  const e = new Error((ERR[r.status] || "操作没有执行") + (data?.error || !data && text ? "：" + (data?.error || text.trim()) : ""));
+  e.status = r.status; e.data = data;
+  throw e;
+}
+const get = p => api("GET", p), post = (p, b, hd) => api("POST", p, b, hd);
+function say(t) {
+  document.querySelector(".note")?.remove();
+  const n = h("div", {class: "note", role: "status"}, t);
+  ($("ask").open ? $("ask") : $("dlg").open ? $("dlg") : document.body).append(n);
+  setTimeout(() => n.remove(), 6000);
+}
+// Wraps a click: one at a time, errors shown.
+const act = fn => async ev => {
+  const b = ev.currentTarget; b.disabled = true;
+  try { await fn(ev); } catch (e) { say(e.message); } finally { b.disabled = false; }
+};
+const btn = (text, fn, cls) => h("button", {class: cls, onclick: act(fn)}, text);
+const field = (text, el) => h("label", {}, text, el);
+const when = t => !t || t.startsWith("0001") ? "—" : new Date(t).toLocaleString("zh-CN", {hour12: false});
+const nap = ms => new Promise(r => setTimeout(r, ms));
+function table(heads, rows, empty = "没有记录") {
+  if (!rows.length) return h("p", {class: "soft"}, empty);
+  return h("div", {class: "scroll"}, h("table", {}, h("thead", {}, h("tr", {}, heads.map(x => h("th", {}, x)))), h("tbody", {}, rows)));
+}
+const tr = (cells, onclick) => h("tr", onclick ? {class: "link", tabindex: 0, onclick, onkeydown: e => e.key === "Enter" && onclick()} : {},
+  cells.map(c => c?.tagName === "TD" ? c : h("td", {}, c)));
+// Asks for a typed word before something that opens or wipes doors.
+function confirmBox(title, text, word) {
+  return new Promise(done => {
+    const d = $("ask"), typed = h("input", {"aria-label": "确认文字"});
+    const close = v => { d.close(); done(v); };
+    fill(d, h("h2", {}, title), h("p", {}, text), word ? field("请输入 " + word + " 确认", typed) : null,
+      h("div", {class: "row end"}, h("button", {onclick: () => close(false)}, "取消"),
+        h("button", {class: "danger", onclick: () => { if (word && typed.value.trim() !== word) return say("输入的文字不一致"); close(true); }}, "确认")));
+    d.oncancel = () => done(false);
+    d.showModal();
+  });
+}
+
+const LINK = {online: ["good", "● 已连接"], lost: ["bad", "○ 已断开"], waiting: ["warn", "◌ 等待接入"]};
+const ALARM = {wrong_attempts: "多次验证失败", tamper: "被撬", duress: "胁迫开门", door_left_open: "门未关好", mechanical_key: "机械钥匙开门", hardware_fault: "硬件故障", radio_attack: "无线攻击", reset_attempt: "尝试复位"};
+const DOOR = {ok: "在线", off: "离线", low: "电量低", wait: "等待绑定", phone: "仅手机", none: "未装锁"};
+const LETTER = {o: "ok", x: "off", l: "low", w: "wait", p: "phone", n: "none"};
+const byName = (a, b) => a.localeCompare(b, "zh-CN", {numeric: true});
+const label = b => [b.campus, b.name].filter(Boolean).join(" ");
+const byPlace = (a, b) => byName(a.campus || "", b.campus || "") || byName(a.name, b.name);
+const ago = t => { const m = Math.max(0, Math.round((Date.now() - new Date(t)) / 60000)); return m < 1 ? "刚刚" : m < 60 ? m + " 分钟前" : m < 2880 ? Math.round(m / 60) + " 小时前" : Math.round(m / 1440) + " 天前"; };
+const linkText = s => h("span", {class: LINK[s.link][0]}, LINK[s.link][1] + (s.link === "lost" ? "，数据停在 " + when(s.last_at) : ""));
+const issues = b => [b.offline && b.offline + " 离线", b.low && b.low + " 低电", b.waiting && b.waiting + " 待绑", b.gateways_off && b.gateways_off + " 网关离线"].filter(Boolean).join("，") || (b.locks ? "正常" : "未装锁");
+let schools = [];
+const view = {school: "", building: "", room: "", filter: "", find: ""};
+
+// The building seen from outside: one window per room, top floor first.
+function facade(b, small) {
+  const svg = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const lines = [...b.floors].reverse(), wide = Math.max(1, ...lines.map(f => f.length)), step = Math.min(small ? 3.4 : 5, (small ? 80 : 150) / wide), rise = small ? 5 : 8, w = wide * step + 7, height = Math.max(1, lines.length) * rise + 6;
+  const out = svg("svg", {class: "facade", width: w, height, viewBox: `0 0 ${w} ${height}`, "aria-hidden": "true"});
+  for (const [c, k] of Object.entries(LETTER)) {
+    const d = lines.flatMap((f, y) => [...f].map((r, x) => r === c ? `M${4 + x * step} ${4 + y * rise}h${step * .8}v${rise - 2}h${-step * .8}z` : "")).join("");
+    if (d) out.append(svg("path", {d, class: k}));
+  }
+  return out;
+}
+const go = (school, building = "", room = "") => { Object.assign(view, {school, building, room, filter: ""}); open("home"); scrollTo(0, 0); };
+
+function codeBox(name, code) {
+  const d = $("dlg"), env = `SL_HQ_CODE=${code}`, flag = `-hq ${location.origin}`;
+  fill(d, h("h2", {}, name + " 的接入码"), h("p", {}, "只显示这一次。请交给负责这所学校服务器的人，在本校平台上加这两项设置，重启后自动接入。"),
+    h("h3", {}, "环境变量"), h("div", {class: "token"}, env), h("h3", {}, "启动参数"), h("div", {class: "token"}, flag),
+    h("p", {class: "soft"}, "连接由学校向外发起，学校不需要对外网开放端口。上报内容只有设备状态、告警和版本，没有用户号、卡号、密码和开门记录。"),
+    h("div", {class: "row end"}, btn("复制两项", async () => { await navigator.clipboard.writeText(env + "\n" + flag); say("已复制"); }), h("button", {class: "main", onclick: () => d.close()}, "我已保存")));
+  if (!d.open) d.showModal();
+}
+function schoolDialog(s) {
+  const d = $("dlg"), name = h("input", {value: s?.name || "", maxlength: 40, placeholder: "例如 示例大学"});
+  const save = btn(s ? "保存名称" : "创建", async () => {
+    const body = {name: name.value.trim()};
+    if (!body.name) throw new Error("请填写名称");
+    let r;
+    try { r = await (s ? api("PUT", "/hq/v1/schools/" + s.id, body) : api("POST", "/hq/v1/schools", body)); }
+    catch (e) { throw /exists/.test(e.message) ? new Error("已经有同名的学校或园区") : e; }
+    s ? (d.close(), say("已保存")) : codeBox(r.name, r.code);
+    open("home");
+  }, "main");
+  name.onkeydown = e => { if (e.key === "Enter") save.click(); };
+  fill(d, h("h2", {}, s ? "学校设置" : "新增学校或园区"), h("div", {class: "row"}, field("名称", name), save),
+    s && [h("h3", {}, "接入码"), h("p", {class: "soft"}, `${when(s.code_at)} 生成。${s.tenant ? "正在使用它的平台：" + s.tenant + "。" : ""}丢失、泄露或更换学校服务器时重新生成，旧的立即失效。`),
+      btn("重新生成接入码", async () => { if (await confirmBox("重新生成接入码", `${s.name} 会断开，直到本校平台换上新的接入码。校内开门不受影响。`)) { const r = await api("POST", `/hq/v1/schools/${s.id}/code`); codeBox(s.name, r.code); open("home"); } }),
+      h("h3", {}, "移除"), h("p", {class: "soft"}, "只删除总后台里的状态和告警，本校平台照常运行。"),
+      btn("移除学校", async () => { if (await confirmBox("移除学校", `总后台里 ${s.name} 的状态和告警会全部删除。`, s.name)) { await api("DELETE", "/hq/v1/schools/" + s.id); d.close(); go(""); say("已移除"); } }, "danger")],
+    h("div", {class: "row end"}, h("button", {onclick: () => d.close()}, "关闭")));
+  d.showModal(); name.focus();
+}
+// Alarms name their building by its fixed ID; people know the name.
+const placeOf = a => { const b = schools.find(s => s.id === a.school)?.buildings.find(b => b.building === a.building); return [b ? label(b) : a.building, a.room].filter(Boolean).join(" ") || "—"; };
+const legend = () => h("p", {class: "legend soft"}, "每个小格是一间房：", Object.entries(DOOR).map(([k, t]) => h("span", {}, h("i", {class: k}), t)));
+const figure = (n, text, bad) => h("div", {class: "figure"}, h("strong", {class: bad && n ? "bad" : ""}, n.toLocaleString()), h("span", {}, text));
+const total = k => schools.reduce((n, s) => n + s[k], 0);
+
+async function home(page) {
+  const recent = (await get("/hq/v1/alarms?limit=100")).alarms.filter(a => Date.now() - new Date(a.at) < 864e5);
+  const head = h("div", {class: "head"}, h("div", {}, h("h1", {}, "全部学校和园区"), h("span", {class: "soft"}, schools.length ? `${schools.length} 所，${schools.reduce((n, s) => n + s.buildings.length, 0)} 栋楼，${total("rooms").toLocaleString()} 间房` : "还没有学校")),
+    h("button", {class: "main", "data-k": "add", onclick: () => schoolDialog()}, "新增学校或园区"));
+  if (!schools.length) return page(head, h("div", {class: "card"}, h("h2", {}, "先新增一所学校"), h("p", {}, "创建后会得到一个接入码。把它填到这所学校的平台上，状态就会自动汇总到这里。")));
+  const list = h("div"), find = h("input", {"data-k": "find", value: view.find, placeholder: "查找学校或园区", "aria-label": "查找学校或园区"});
+  const draw = () => {
+    const ls = schools.filter(s => s.name.toLowerCase().includes(view.find.trim().toLowerCase()));
+    fill(list, ls.length ? ls.map(s => {
+      const campuses = new Set(s.buildings.map(b => b.campus || "")).size, bs = [...s.buildings].sort(byPlace);
+      return h("button", {class: "school" + (s.link === "lost" ? " stale" : ""), "data-k": "s" + s.id, onclick: () => go(s.id)},
+        h("span", {class: "who"}, h("b", {}, s.name), h("span", {class: "soft"}, bs.length ? (campuses > 1 ? campuses + " 个校区，" : "") + bs.length + " 栋楼" : s.link === "waiting" ? "接入码已生成" : "还没有楼栋"), linkText(s)),
+        h("span", {class: "city"}, bs.slice(0, 14).map(b => facade(b, true)), bs.length > 14 && h("span", {class: "soft"}, `还有 ${bs.length - 14} 栋`)),
+        h("span", {class: "sum"}, h("b", {}, s.locks.toLocaleString() + " 把锁"), h("span", {class: s.offline || s.gateways_off ? "bad" : "soft"}, s.link === "waiting" ? "—" : issues(s))));
+    }) : h("p", {class: "soft"}, "没有找到"));
+  };
+  find.oninput = () => { view.find = find.value; draw(); };
+  draw();
+  const name = id => schools.find(s => s.id === id)?.name || "";
+  const live = schools.filter(s => s.link === "online");
+  const todo = [
+    ...schools.filter(s => s.link === "lost").map(s => [s.name + " 已断开", "最后上报 " + ago(s.last_at) + "。请本校检查外网和本校平台", () => go(s.id)]),
+    ...live.flatMap(s => s.buildings.filter(b => b.gateways_off).map(b => [`${s.name} ${label(b)}`, `${b.gateways_off} 台网关离线，${b.offline} 把锁离线`, () => go(s.id, b.building)])),
+    ...recent.slice(0, 5).map(a => [`${ALARM[a.type] || a.type}：${placeOf(a)}`, `${name(a.school)}，${ago(a.at)}`, () => go(a.school, a.building, a.room)]),
+    ...live.flatMap(s => s.buildings.filter(b => !b.gateways_off && b.offline >= 5 && b.offline * 5 >= b.locks).map(b => [`${s.name} ${label(b)}`, `${b.offline} 把锁离线，网关正常`, () => go(s.id, b.building)])),
+  ];
+  page(head, h("div", {class: "figures"}, figure(total("locks"), "已安装门锁"), figure(total("offline"), "离线门锁", true), figure(total("low"), "电量低", true), figure(total("waiting"), "等待绑定"),
+    figure(total("gateways_off"), "离线网关", true), figure(schools.filter(s => s.link === "lost").length, "断开的学校", true)),
+    h("div", {class: "split"}, h("section", {class: "grow"}, schools.length > 6 && h("div", {class: "row"}, find), list, legend()),
+      h("section", {class: "side todo"}, h("h2", {}, "先处理这些"), todo.length ? [todo.slice(0, 10).map(([t, d, f], i) => h("button", {"data-k": "t" + i, onclick: f}, h("b", {}, t), h("span", {}, d))), todo.length > 10 && h("p", {class: "soft"}, `还有 ${todo.length - 10} 项`)] : h("p", {}, "现在没有需要处理的问题。"))));
+}
+
+async function site(page) {
+  let r;
+  try { r = await get("/hq/v1/schools/" + view.school); } catch (e) { if (e.status === 404) { view.school = ""; return home(page); } throw e; }
+  const s = r.school, st = r.state;
+  const head = [h("button", {class: "back", "data-k": "back", onclick: () => go("")}, "← 全部学校"),
+    h("div", {class: "head"}, h("div", {}, h("h1", {}, s.name), linkText(s), s.version && h("span", {class: "soft"}, "　平台版本 " + s.version)), h("button", {"data-k": "set", onclick: () => schoolDialog(s)}, "学校设置"))];
+  if (s.link === "waiting") return page(head, h("div", {class: "card"}, h("h2", {}, "等待接入"), h("p", {}, "在这所学校的平台上设置接入码并重启，它会主动连上总后台。"), h("p", {class: "soft"}, "接入码只在生成时显示一次。没有保存的话，请在“学校设置”里重新生成。")));
+  const lost = s.link === "lost" && h("p", {class: "hint alert"}, h("span", {}, h("b", {}, `总后台与这所学校断开，最后上报 ${ago(s.last_at)}。`), "下面是断开前的状态。如果只是外网中断，校内开门和授权下发不受影响。"));
+  if (!st || !st.buildings.length) return page(head, lost, h("div", {class: "card"}, h("p", {}, "这所学校还没有建楼栋。请在本校平台的“楼栋”里新增。")));
+  const doors = new Map(st.locks.map(l => [l.building + "\n" + l.room, l])), sums = new Map(s.buildings.map(b => [b.building, b]));
+  const all = st.buildings.map(b => ({...b, sum: sums.get(b.building) || {floors: []}, levels: [...b.floors].sort((x, y) => y.floor - x.floor).map(f => ({floor: f.floor, rooms: [...f.rooms].sort(byName).map(room => {
+    const lock = doors.get(b.building + "\n" + room); return {room, lock, is: lock ? lock.is : "none"}; })}))})).sort(byPlace);
+  const worst = b => (b.sum.offline || 0) * 100 + (b.sum.gateways_off || 0) * 100 + (b.sum.low || 0);
+  const cur = all.find(b => b.building === view.building) || [...all].sort((a, b) => worst(b) - worst(a))[0];
+  view.building = cur.building;
+  const rooms = cur.levels.flatMap(f => f.rooms), count = k => rooms.filter(x => x.is === k).length;
+  const kinds = Object.keys(DOOR).filter(count);
+  if (!kinds.includes(view.filter)) view.filter = "";
+  const pick = rooms.find(x => x.room === view.room) || ["off", "low", "wait", "ok", "phone"].map(k => rooms.find(x => x.is === k)).find(Boolean) || rooms[0];
+  const campuses = [...new Set(all.map(b => b.campus || ""))], again = () => open("home");
+  const strip = h("div", {class: "campuses"}, campuses.map(c => h("section", {}, campuses.length > 1 || c ? h("h2", {}, c || "未分校区") : null, h("div", {class: "blocks"}, all.filter(b => (b.campus || "") === c).map(b =>
+    h("button", {class: "block" + (b === cur ? " on" : ""), "data-k": "b" + b.building, "aria-pressed": String(b === cur), onclick: () => { Object.assign(view, {building: b.building, room: "", filter: ""}); again(); }},
+      facade(b.sum), h("b", {}, b.name), h("span", {}, issues(b.sum))))))));
+  const l = pick?.lock, fact = (k, v) => [h("dt", {}, k), h("dd", {}, v)], gws = st.gateways.filter(g => g.building === cur.building);
+  const front = h("div", {class: "front round"}, cur.levels.map(f => h("div", {class: "level"}, h("span", {}, f.floor + " 层"), h("div", {}, f.rooms.map(x =>
+    h("button", {class: `door ${x.is}` + (x === pick ? " on" : "") + (view.filter && view.filter !== x.is ? " dim" : ""), "data-k": "r" + x.room, "aria-label": `${x.room} ${DOOR[x.is]}`, "aria-pressed": String(x === pick), onclick: () => { view.room = x.room; again(); }}, x.room))))));
+  const alarms = (await get("/hq/v1/alarms?limit=10&school=" + s.id)).alarms;
+  page(head, lost, strip, h("div", {class: "split"}, h("section", {class: "grow"},
+    h("div", {class: "row bar"}, h("h2", {}, label(cur)), kinds.map(k => h("button", {class: "chip" + (view.filter === k ? " on" : ""), "data-k": "c" + k, "aria-pressed": String(view.filter === k), onclick: () => { view.filter = view.filter === k ? "" : k; again(); }}, h("i", {class: k}), `${DOOR[k]} ${count(k)}`))), front),
+    h("section", {class: "side"}, !pick ? h("p", {}, "这栋楼还没有房间。") : [h("h2", {}, pick.room), h("p", {class: "soft"}, label(cur)), h("span", {class: "tag " + pick.is}, DOOR[pick.is]),
+      l ? h("dl", {}, fact("电池", l.battery_mv ? h("span", {class: l.low ? "bad" : ""}, "约 " + (l.battery_mv / 1000).toFixed(2) + " V" + (l.low ? "，电量低" : "")) : "—"), fact("网关", l.gateway || (l.is === "phone" ? "没有网关" : "—")), fact("固件", l.fw || "未上报"),
+        l.is === "off" && fact("最近通信", when(l.last_seen)), fact("主板", l.lock)) : h("p", {}, "这间房还没有登记门锁。"),
+      h("p", {class: "soft"}, "总后台只能查看。开门、授权和派工单请在本校平台操作。")])),
+    h("div", {class: "card"}, h("h2", {}, label(cur) + " 的网关"), gatewayTable(gws.map(g => ({...g, place: `${g.floor} 层 ${g.position} 号位`})), "这栋楼没有网关")),
+    h("div", {class: "card"}, h("h2", {}, "本校最近告警"), alarmTable(alarms, false)));
+}
+const gatewayTable = (gws, empty) => table([gws[0]?.school && "学校或园区", "网关", "位置", "状态", "负责门锁", "最近在线"].filter(Boolean), gws.map(g => tr([g.school, g.id, g.place,
+  g.online ? h("span", {class: "good"}, "● 在线") : h("span", {class: "bad"}, "○ 离线"), g.locks, g.online ? "—" : when(g.last_seen)].filter(x => x !== undefined), g.go)), empty);
+const alarmTable = (as, many) => table([many && "学校或园区", "告警", "位置", "时间"].filter(Boolean), as.map(a => tr([many && (schools.find(s => s.id === a.school)?.name || "已移除"), h("span", {class: "bad"}, "⚠ " + (ALARM[a.type] || a.type)),
+  placeOf(a), when(a.at)].filter(x => x !== false), () => go(a.school, a.building, a.room))), "没有告警");
+
+const PAGES = {
+  home: ["全部学校", async page => { await (view.school ? site(page) : home(page)); return 15000; }],
+  alarms: ["告警", async page => {
+    const pick = h("select", {"data-k": "pick"}, h("option", {value: ""}, "全部学校"), schools.map(s => h("option", {value: s.id}, s.name)));
+    pick.value = view.alarmSchool || "";
+    const out = h("div"), more = h("div", {class: "row"});
+    let rows = [], before = 0;
+    const load = async () => { const p = await get(`/hq/v1/alarms?limit=100&school=${pick.value}` + (before ? "&before=" + before : "")); rows = rows.concat(p.alarms); before = p.next; fill(out, alarmTable(rows, true)); fill(more, p.more && btn("显示更早的", load)); };
+    pick.onchange = act(async () => { view.alarmSchool = pick.value; rows = []; before = 0; await load(); });
+    await load();
+    page(h("div", {class: "head"}, h("h1", {}, "告警"), h("div", {class: "row"}, pick, btn("刷新", () => open("alarms")))), h("p", {class: "soft"}, "按收到的先后排列，由本校人员处理，这里只汇总。"), out, more);
+  }],
+  gateways: ["网关", async page => {
+    const states = await Promise.all(schools.filter(s => s.gateways).map(async s => [s, (await get("/hq/v1/schools/" + s.id)).state]));
+    const gws = states.flatMap(([s, st]) => { const at = new Map(st.buildings.map(b => [b.building, label(b)])); return st.gateways.map(g => ({...g, school: s.name + (s.link === "lost" ? "（已断开）" : ""), place: `${at.get(g.building) || g.building} ${g.floor} 层 ${g.position} 号位`, go: () => go(s.id, g.building)})); })
+      .sort((a, b) => a.online - b.online || byName(a.school, b.school) || byName(a.place, b.place));
+    const off = gws.filter(g => !g.online), only = h("select", {"aria-label": "显示范围"}, h("option", {value: ""}, "只看离线"), h("option", {value: "all"}, "全部网关")), out = h("div");
+    const draw = () => { view.gateways = only.value; fill(out, only.value ? gatewayTable(gws, "还没有网关") : gatewayTable(off, "没有离线的网关")); };
+    only.value = view.gateways || ""; only.onchange = draw; draw();
+    page(h("div", {class: "head"}, h("div", {}, h("h1", {}, "网关"), h("span", {class: "soft"}, `${gws.length} 台，${off.length} 台离线`)), h("div", {class: "row"}, only, btn("刷新", () => open("gateways")))), out);
+  }],
+  versions: ["版本", async page => {
+    const sum = {}, order = (a, b) => (b[0] !== "") - (a[0] !== "") || byName(b[0], a[0]);
+    for (const s of schools) for (const [v, n] of Object.entries(s.fw || {})) sum[v] = (sum[v] || 0) + n;
+    const vs = Object.entries(sum).sort(order).map(x => x[0]);
+    page(h("div", {class: "head"}, h("h1", {}, "版本")), h("p", {class: "soft"}, "门锁固件按每把锁最近一次上报统计，没有上报过的按出厂版本。升级在本校平台操作。"),
+      table(["学校或园区", "平台版本", ...vs.map(v => v ? "门锁 " + v : "门锁未上报")], schools.filter(s => s.link !== "waiting").map(s => tr([s.name, s.version || "未知", ...vs.map(v => s.fw?.[v] || "—")], () => go(s.id))), "还没有学校接入"));
+  }],
+};
+
+async function open(name) {
+  tab = name; clearTimeout(timer);
+  const mine = ++turn;
+  drawNav();
+  try {
+    const known = await get("/hq/v1/schools");
+    if (mine !== turn) return;
+    schools = known.sort((a, b) => byName(a.name, b.name));
+    const again = await PAGES[name][1]((...kids) => {
+      if (mine !== turn) return;
+      const old = document.activeElement, at = $("page").contains(old) ? old.dataset.k : "", caret = at && old.selectionStart;
+      fill($("page"), kids);
+      const e = at && $("page").querySelector(`[data-k="${CSS.escape(at)}"]`);
+      if (e) { e.focus({preventScroll: true}); if (caret != null && e.setSelectionRange) e.setSelectionRange(caret, caret); }
+    });
+    const refresh = () => { if (mine !== turn) return; if (document.hidden) timer = setTimeout(refresh, again); else open(name); };
+    if (again && mine === turn) timer = setTimeout(refresh, again);
+  } catch (e) {
+    if (mine !== turn) return;
+    if (e.status === 401) return login("密钥无效");
+    $("page").replaceChildren(h("div", {class: "card"}, h("p", {class: "bad"}, e.message), h("button", {onclick: () => open(name)}, "重试")));
+  }
+}
+function drawNav() {
+  $("nav").replaceChildren(...Object.entries(PAGES).map(([k, [t]]) => h("button", {class: k === tab ? "on" : "", "aria-current": k === tab ? "page" : null, onclick: () => k === "home" ? go("") : open(k)}, t)));
+  $("who").replaceChildren("只读汇总 ", h("button", {onclick: () => login("")}, "退出"));
+}
+function login(message) {
+  clearTimeout(timer); turn++; key = ""; sessionStorage.removeItem("hq.key");
+  $("nav").replaceChildren(); $("who").replaceChildren();
+  const input = h("input", {type: "password", autocomplete: "current-password", size: 44});
+  $("page").replaceChildren(h("form", {class: "card", onsubmit: ev => { ev.preventDefault(); key = input.value.trim(); enter(); }}, h("h2", {}, "登录"),
+    h("p", {class: "soft"}, "使用总后台密钥。密钥只保留到关闭这个浏览器标签页。"), h("div", {class: "row"}, field("密钥", input), h("button", {class: "main"}, "进入")),
+    message ? h("p", {class: "bad", role: "alert"}, message) : null));
+  input.focus();
+}
+async function enter() {
+  try { await get("/hq/v1/schools"); } catch (e) { return login(e.message); }
+  sessionStorage.setItem("hq.key", key);
+  open("home");
+}
+$("dlg").addEventListener("click", e => { if (e.target === $("dlg")) $("dlg").close(); });
+key ? enter() : login("");
+</script>
+</body>
+</html>
